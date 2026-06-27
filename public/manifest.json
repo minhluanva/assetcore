@@ -1,0 +1,23 @@
+{
+    "name": "AssetCore Management",
+    "short_name": "AssetCore",
+    "description": "Premium Asset Management System",
+    "start_url": "app",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "theme_color": "#2563eb",
+    "icons": [
+        {
+            "src": "icons/icon-1024x1024.png",
+            "sizes": "1024x1024",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icons/icon-logo.png",
+            "sizes": "1024x1024",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}
