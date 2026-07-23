@@ -1,0 +1,166 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Asset extends Model
+{
+    use HasFactory;
+
+    protected $fillable = ['asset_type', 'asset_status', 'model_id', 'cost_code', 'Asset_Code', 'remarks'];
+    
+    protected static function booted()
+    {
+        static::deleting(function ($asset) {
+            // Cascade delete related records to maintain synchronization
+            $asset->hardware()?->delete();
+            $asset->software()?->delete();
+            $asset->peripherals()?->delete();
+            $asset->assignments()?->delete();
+        });
+    }
+
+    // public function brand()
+    // {
+    //     // Access brand through model relationship
+    //     return $this->model?->brand;
+    // }
+
+    public function model()
+    {
+        return $this->belongsTo(ProductModel::class);
+    }
+
+    public function hardware()
+    {
+        return $this->hasOne(Hardware::class);
+    }
+    public function software()
+    {
+        return $this->hasOne(Software::class);
+    }
+
+    public function peripherals()
+    {
+        return $this->hasOne(Peripheral::class);
+    }
+
+    public function costCode()
+    {
+        return $this->belongsTo(CostCode::class, 'cost_code', 'id');
+    }
+
+    public function installedSoftware()
+    {
+        return $this->hasManyThrough(
+            Software::class,
+            HardwareSoftware::class,
+            'hardware_asset_id', // Foreign key on hardware_software
+            'asset_id', // Foreign key on software
+            'id', // Local key on hardware
+            'software_asset_id' // Local key on pivot
+        );
+    }
+
+    public function installedHardware()
+    {
+        return $this->hasManyThrough(
+            Hardware::class,
+            HardwareSoftware::class,
+            'software_asset_id', // Foreign key on hardware_software
+            'asset_id', // Foreign key on hardware
+            'id', // Local key on assets
+            'hardware_asset_id' // Local key on pivot
+        );
+    }
+
+
+    public function purchases()
+    {
+        return $this->hasMany(Purchase::class);
+    }
+
+    public function lifecycle()
+    {
+        return $this->hasOne(Lifecycle::class);
+    }
+
+    public function assignments()
+    {
+        return $this->hasMany(Assignment::class);
+    }
+
+    /**
+     * Handover protocols linked to this asset through its assignments.
+     */
+    public function handovers(): Builder
+    {
+        return Handover::query()
+            ->whereHas('assignments', fn (Builder $query) => $query->where('asset_id', $this->getKey()));
+    }
+
+    public function currentAssignment()
+    {
+        return $this->hasOne(Assignment::class)->latestOfMany();
+    }
+
+    public function assetStatus()
+    {
+        return $this->belongsTo(AssetStatus::class, 'asset_status', 'id');
+    }
+
+    public function getDetailsAttribute()
+    {
+        // Prefer joined aliases when present (used by table queries) to avoid extra relation queries.
+        if ($this->asset_type === 'hardware') {
+            if (array_key_exists('hardware_specifications', $this->attributes)) {
+                return (string) ($this->attributes['hardware_specifications'] ?? '');
+            }
+
+            return (string) ($this->hardware?->specifications ?? '');
+        }
+
+        if ($this->asset_type === 'software') {
+            if (array_key_exists('software_version', $this->attributes)) {
+                return (string) ($this->attributes['software_version'] ?? '');
+            }
+
+            return (string) ($this->software?->version ?? '');
+        }
+
+        if ($this->asset_type === 'peripherals') {
+            if (array_key_exists('peripherals_specifications', $this->attributes)) {
+                return (string) ($this->attributes['peripherals_specifications'] ?? '');
+            }
+
+            return (string) ($this->peripherals?->specifications ?? '');
+        }
+
+        return '';
+    }
+
+    public function getAssetAttribute(): ?string
+    {
+        // Ưu tiên hiển thị cấu hình / thông số (details) trước
+        $name = $this->details;
+
+        // Nếu không có thông số, thử lấy Brand + Model
+        if (!$name && $this->model && $this->model->brand) {
+            if ($this->asset_type === 'software') {
+                $name = $this->model->brand->name;
+            } else {
+                $name = "{$this->model->brand->name} {$this->model->name}";
+            }
+        }
+
+        // Nếu vẫn không có, trả về Mã Tài Sản hoặc N/A
+        if (!$name) {
+            return $this->Asset_Code ?: 'N/A';
+        }
+
+        return $name;
+    }
+}

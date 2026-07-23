@@ -1,0 +1,104 @@
+<?php
+
+namespace App\Filament\Resources\PeripheralResource\Pages;
+
+use App\Filament\Resources\PeripheralResource;
+use Filament\Actions;
+use Filament\Resources\Pages\EditRecord;
+use Illuminate\Support\Facades\DB;
+use Filament\Forms\Form;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Fieldset;
+
+class EditPeripheral extends EditRecord
+{
+    protected static string $resource = PeripheralResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Actions\DeleteAction::make(),
+        ];
+    }
+
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $data['asset_type'] = $this->record->asset->asset_type;
+        $data['asset_status'] = $this->record->asset->asset_status;
+        $data['brand'] = $this->record->asset->model?->brand?->name ?? null;
+        $data['model'] = $this->record->asset->model?->name ?? null;
+
+        $data['specifications'] = $this->record->specifications;
+        $data['IS_Code'] = $this->record->IS_Code;
+        $data['manufacturer'] = $this->record->manufacturer;
+        $data['warranty_expiration'] = $this->record->warranty_expiration;
+
+        return $data;
+    }
+
+    protected function handleRecordUpdate(\Illuminate\Database\Eloquent\Model $record, array $data): \Illuminate\Database\Eloquent\Model
+    {
+        $assetData = [
+            'asset_status' => $data['asset_status'],
+            'brand' => $data['brand'],
+            'model' => $data['model'],
+        ];
+
+        return DB::transaction(function () use ($record, $data, $assetData) {
+            $record->asset->update($assetData);
+
+            $record->update([
+                'specifications' => $data['specifications'],
+                'IS_Code' => $data['IS_Code'],
+                'manufacturer' => $data['manufacturer'],
+                'warranty_expiration' => $data['warranty_expiration'],
+            ]);
+
+            return $record;
+        });
+    }
+
+    public function form(Form $form): Form
+    {
+        return $form
+            ->schema([
+                Select::make('asset_type')
+                    ->options([
+                        'peripheral' => __('Peripheral'),
+                        'software' => __('Software'),
+                    ])
+                    ->required()
+                    ->label(__('Asset Type'))
+                    ->reactive()
+                    ->autofocus()
+                    ->disabled(),
+                Select::make('asset_status')
+                    ->options([
+                        'active' => __('Active'),
+                        'inactive' => __('Inactive'),
+                        'under repair' => __('Under Repair'),
+                        'in transfer' => __('In Transfer'),
+                        'disposed' => __('Disposed'),
+                        'lost' => __('Lost'),
+                        'stolen' => __('Stolen')
+                    ])
+                    ->required()
+                    ->label(__('Asset Status'))
+                    ->default('active'),
+                TextInput::make('brand')->label(__('Brand'))->required(),
+                TextInput::make('model')->label(__('Model'))->required(),
+                Fieldset::make(__('Peripheral Details'))
+                    ->schema([
+                        TextInput::make('specifications')->label(__('Specifications'))->required(),
+                        TextInput::make('IS_Code')->label(__('Serial Number'))->required(),
+                        TextInput::make('manufacturer')->label(__('Manufacturer'))->required(),
+                        DatePicker::make('warranty_expiration')
+                            ->label(__('Warranty Expiration'))
+                            ->displayFormat('m/d/Y')
+                            ->format('Y-m-d'),
+                    ]),
+            ]);
+    }
+}

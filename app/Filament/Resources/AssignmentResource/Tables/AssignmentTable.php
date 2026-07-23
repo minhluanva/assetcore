@@ -1,0 +1,909 @@
+<?php
+
+namespace App\Filament\Resources\AssignmentResource\Tables;
+
+use App\Filament\Resources\Actions\ApproveSaleAction;
+use App\Filament\Support\AssignmentActionVisibility;
+use App\Filament\Resources\AssignmentResource\Actions\OptionToBuyAction;
+use App\Filament\Resources\AssignmentResource\Actions\TransferAction;
+use Filament\Tables\Actions\BulkActionGroup;
+use Filament\Tables\Actions\DeleteAction;
+use Filament\Tables\Actions\DeleteBulkAction;
+use Filament\Tables\Actions\BulkAction;
+use Filament\Tables\Actions\EditAction;
+use Filament\Tables\Actions\ViewAction;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\SelectColumn;
+use App\Models\Assignment;
+use App\Models\AssignmentStatus;
+use Filament\Tables\Actions\ActionGroup;
+use App\Models\Handover;
+use App\Models\User;
+use Carbon\Carbon;
+use Filament\Tables\Actions\Action as TableAction;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\DatePicker;
+use Illuminate\Support\Facades\Auth;
+use Filament\Notifications\Notification;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+class AssignmentTable
+{
+    public static function make(Table $table): Table
+    {
+        return $table
+            ->modifyQueryUsing(function (Builder $query) {
+                // Chúng ta sẽ lấy từ bảng Assets làm gốc để hiện cả máy chưa gán
+                $query->rightJoin('assets', 'assignments.asset_id', '=', 'assets.id')
+                    ->where(function ($q) {
+                    $q->whereIn('assignments.id', function ($subQuery) {
+                        $subQuery->select(DB::raw('MAX(id)'))
+                            ->from('assignments')
+                            ->groupBy('asset_id');
+                    })->orWhereNull('assignments.id');
+                })
+                    ->where('assets.asset_type', 'hardware')
+                    ->join('hardware', 'assets.id', '=', 'hardware.asset_id')
+                    ->select('assignments.*', 'assets.id as asset_id', 'assets.id as asset_primary_id');
+
+                // Explicitly eager load all relationships
+                $query->with(['user', 'status', 'asset.model.brand', 'asset.hardware.hardwareType', 'asset.assetStatus.color', 'asset.lifecycle']);
+            })
+            ->columns(static::getColumns())
+            ->filters(static::getFilters())
+            ->actions(static::getActions())
+            ->bulkActions(static::getBulkActions())
+            ->defaultSort('assignments.id', 'desc')
+            ->deferLoading()
+            ->defaultPaginationPageOption(10)
+            ->paginated([10, 25, 50])
+            ->recordUrl(null);
+    }
+
+    protected static function getColumns(): array
+    {
+        return [
+            TextColumn::make('index')
+                ->label(__('No'))
+                ->rowIndex(), // 🔥 auto 1,2,3...
+            // TextColumn::make('asset.id')
+            //     ->label('Asset ID')
+            //     ->sortable()
+            //     ->searchable()
+            //     ->url(fn(Assignment $record): string => route('filament.admin.resources.assets.view', ['record' => $record->asset_id])),
+            TextColumn::make('asset.Asset_Code')
+                ->label(__('Asset Code'))
+                ->default(__('N/A'))
+                ->formatStateUsing(function ($state, $record) {
+                    $displayState = $state ?: __('N/A');
+                    $isCode = $record->asset?->hardware?->IS_Code;
+                    if ($isCode) {
+                        return new \Illuminate\Support\HtmlString("
+                            <div class='leading-tight'>
+                                <span class='text-sm font-medium'>{$displayState}</span><br>
+                                <span class='text-xs text-gray-500'>{$isCode}</span>
+                            </div>
+                        ");
+                    }
+                    return $displayState;
+                })
+                ->sortable()
+                ->searchable(query: function ($query, string $search) {
+                    return $query->whereHas('asset', function ($q) use ($search) {
+                        $q->where('Asset_Code', 'like', "%{$search}%")
+                            ->orWhereHas('hardware', function ($q2) use ($search) {
+                                $q2->where('IS_Code', 'like', "%{$search}%");
+                            });
+                    });
+                })
+                ->url(function (Assignment $record): ?string {
+                    return auth()->user()->can('view_assignment')
+                        ? \App\Filament\Resources\AssignmentResource::getUrl('view', [
+                            'record' => $record->id ?: "asset_" . $record->asset_id
+                        ])
+                        : null;
+                }),
+            TextColumn::make('asset.hardware.hardwareType.hardware_type')
+                ->label(__('Hardware Type'))
+                ->searchable()
+                ->sortable()
+                ->placeholder(__('N/A')),
+            TextColumn::make('asset.hardware.specifications')
+                ->label(__('Specifications'))
+                ->limit(40)
+                ->tooltip(fn($record) => $record->asset?->hardware?->specifications)
+                ->toggleable(isToggledHiddenByDefault: false)
+                ->searchable()
+                ->placeholder(__('N/A')),
+            TextColumn::make('user.name')
+                ->label(__('Employee'))
+                ->formatStateUsing(function ($state, $record) {
+                    if (!$record->user)
+                        return __('N/A');
+                    $manv = $record->user->manv ? "<span class='text-xs text-gray-400'>({$record->user->manv})</span>" : "";
+                    $dept = $record->user->department ? "<br><span class='text-xs text-gray-500'>{$record->user->department}</span>" : "";
+
+                    return new \Illuminate\Support\HtmlString("
+            <div class='leading-tight'>
+                <span class='text-sm font-medium'>{$state}</span> {$manv}
+                {$dept}
+            </div>
+        ");
+                })
+                ->searchable(query: function ($query, string $search) {
+                    return $query->whereHas('user', function ($query) use ($search) {
+                        $query->where('name', 'like', "%{$search}%")
+                            ->orWhere('manv', 'like', "%{$search}%")
+                            ->orWhere('department', 'like', "%{$search}%");
+                    });
+                })
+                ->sortable(query: function (Builder $query, string $direction) {
+                    return $query->orderBy(
+                        \App\Models\User::select('department')
+                            ->whereColumn('users.id', 'assignments.employee_id')
+                            ->limit(1),
+                        $direction
+                    );
+                }),
+            TextColumn::make('asset.assetStatus.asset_status')
+                ->label(__('Status'))
+                ->badge()
+                ->color(fn($record) => match ($record->asset?->assetStatus?->asset_status) {
+                    'Active' => 'success',
+                    'Pending' => 'warning',
+                    'Lost', 'Stolen' => 'danger',
+                    'Disposing' => 'gray',
+                    default => 'info',
+                })
+                ->sortable()
+                ->searchable(query: function (Builder $query, string $search) {
+                    return $query->whereHas('asset.assetStatus', function ($q) use ($search) {
+                        $q->where('asset_status', 'like', "%{$search}%");
+                    });
+                }),
+            TextColumn::make('lifecycle_status')
+                ->label(__('Lifecycle Status'))
+                ->tooltip(__('Lifecycle Status is determined by the asset type and lifecycle dates'))
+                ->getStateUsing(fn($record): string => $record->asset?->lifecycle?->getLifecycleStatus() ?? 'Unknown')
+                ->badge()
+                ->color(fn(string $state): string => match ($state) {
+                    'Active' => 'success',
+                    'Nearing Retirement' => 'warning',
+                    'End of Life (EOL)' => 'danger',
+                    'Renewal Due' => 'warning',
+                    'Expired' => 'danger',
+                    default => 'gray',
+                })
+                ->formatStateUsing(fn(string $state): string => __($state))
+                ->searchable(query: function (Builder $query, string $search): Builder {
+                    $statuses = collect(\App\Models\Lifecycle::getLifecycleStatusOptions())
+                        ->keys()
+                        ->filter(fn(string $status) => Str::contains(Str::lower($status), Str::lower(trim($search))))
+                        ->values();
+
+                    if ($statuses->isEmpty()) {
+                        return $query->whereRaw('1 = 0');
+                    }
+
+                    return $query->where(function (Builder $statusQuery) use ($statuses) {
+                        foreach ($statuses as $status) {
+                            $statusQuery->orWhereHas('asset.lifecycle', fn(Builder $lifecycleQuery) => $lifecycleQuery->withLifecycleStatus($status));
+                        }
+                    });
+                })
+                ->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('asset.lifecycle.usage_years')
+                ->label(__('Usage Age'))
+                ->formatStateUsing(function ($state, $record) {
+                    $acquisitionDate = $record->asset?->lifecycle?->acquisition_date;
+                    if (!$acquisitionDate)
+                        return __('N/A');
+
+                    $exactMonths = \Carbon\Carbon::parse($acquisitionDate)->diffInMonths(now(), true);
+                    $months = round($exactMonths);
+
+                    if ($months < 1) {
+                        return '< 1 ' . __('month');
+                    } elseif ($months < 12) {
+                        return $months . ' ' . __('months');
+                    }
+
+                    $years = round($exactMonths / 12, 1);
+                    return $years . ' ' . __('years');
+                })
+                ->sortable(query: function (Builder $query, string $direction) {
+                    return $query->orderBy(
+                        \App\Models\Lifecycle::select('acquisition_date')
+                            ->whereColumn('lifecycles.asset_id', 'assets.id')
+                            ->limit(1),
+                        $direction === 'asc' ? 'desc' : 'asc'
+                    );
+                })
+                ->color(fn($record): ?string => match (true) {
+                    !$record->asset?->lifecycle?->lifecycle_duration => null,
+                    $record->asset?->lifecycle?->usage_years >= $record->asset->lifecycle->lifecycle_duration => 'danger',
+                    $record->asset?->lifecycle?->usage_years >= ($record->asset->lifecycle->lifecycle_duration - 3) => 'warning',
+                    default => 'success',
+                })
+                ->searchable(query: function (Builder $query, string $search): Builder {
+                    $term = trim(Str::lower($search));
+                    preg_match('/\d+/', $term, $matches);
+                    $number = isset($matches[0]) ? (int) $matches[0] : null;
+
+                    return $query->whereHas('asset.lifecycle', function (Builder $lifecycleQuery) use ($term, $number, $search) {
+                        if ($number !== null) {
+                            if (Str::contains($term, ['year', 'years'])) {
+                                return $lifecycleQuery->whereRaw('TIMESTAMPDIFF(YEAR, acquisition_date, NOW()) = ?', [$number]);
+                            }
+
+                            if (Str::contains($term, ['month', 'months'])) {
+                                return $lifecycleQuery
+                                    ->whereRaw('TIMESTAMPDIFF(MONTH, acquisition_date, NOW()) = ?', [$number])
+                                    ->whereRaw('TIMESTAMPDIFF(YEAR, acquisition_date, NOW()) = 0');
+                            }
+                        }
+
+                        return $lifecycleQuery->whereRaw("DATE_FORMAT(acquisition_date, '%Y-%m-%d') LIKE ?", ["%{$search}%"]);
+                    });
+                })
+                ->badge()
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: false),
+            TextColumn::make('start_date')
+                ->label(__('Receive Date'))
+                ->date(__('date_format'))
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: true)
+                ->sortable(query: function (Builder $query, string $direction) {
+                    return $query->orderBy('assignments.start_date', $direction);
+                }),
+            TextColumn::make('end_date')
+                ->label(__('Return Date'))
+                ->date('d/m/Y')
+                ->placeholder(__('N/A'))
+                ->sortable(query: function (Builder $query, string $direction) {
+                    return $query->orderBy('assignments.end_date', $direction);
+                })
+                ->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('asset.remarks')
+                ->label(__('Remarks'))
+                ->state(fn($record) => $record->asset?->remarks)
+                ->limit(70)
+                ->wrap()
+                ->tooltip(fn($record) => $record->asset?->remarks)
+                ->sortable(query: function (Builder $query, string $direction) {
+                    return $query->orderBy('assets.remarks', $direction);
+                })
+                ->searchable(query: function (Builder $query, string $search) {
+                    return $query->where('assets.remarks', 'like', "%{$search}%");
+                })
+                ->toggleable(isToggledHiddenByDefault: true)
+                ->placeholder(__('N/A')),
+        ];
+    }
+
+    protected static function getFilters(): array
+    {
+        return [
+            SelectFilter::make('asset_status')
+                ->label(__('Filter by Asset Status'))
+                ->searchable()
+                ->indicator(__('Status'))
+                ->options(\App\Models\AssetStatus::all()->mapWithKeys(fn($s) => [$s->id => $s->asset_status])->toArray())
+                ->query(function (Builder $query, array $data) {
+                    if (empty($data['value']))
+                        return;
+                    $query->whereHas('asset', fn($q) => $q->where('asset_status', $data['value']));
+                }),
+            SelectFilter::make('employee_id')
+                ->label(__('Filter by Employee Name'))
+                ->searchable()
+                ->indicator(__('Employee')),
+            SelectFilter::make('lifecycle_status')
+                ->label(__('Filter by Lifecycle Status'))
+                ->indicator(__('Lifecycle Status'))
+                ->options(\App\Models\Lifecycle::getLifecycleStatusOptions())
+                ->query(function (Builder $query, array $data): Builder {
+                    if (empty($data['value'])) {
+                        return $query;
+                    }
+
+                    return $query->whereHas(
+                        'asset.lifecycle',
+                        fn(Builder $lifecycleQuery) => $lifecycleQuery->withLifecycleStatus($data['value'])
+                    );
+                }),
+        ];
+    }
+
+    protected static function getBulkActions(): array
+    {
+        return [
+            BulkActionGroup::make([
+                BulkAction::make('export_disposal')
+                    ->label(__('Export Disposal Report'))
+                    ->icon('heroicon-o-document-text')
+                    ->color('warning')
+                    ->deselectRecordsAfterCompletion()
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
+                        $disposingStatus = \App\Models\AssetStatus::query()
+                            ->where('asset_status', 'Disposing')
+                            ->first();
+
+                        $assets = $records
+                            ->map(fn(Assignment $record) => $record->asset)
+                            ->filter()
+                            ->unique('id')
+                            ->filter(fn($asset) => $disposingStatus && (int) $asset->asset_status === (int) $disposingStatus->id)
+                            ->values();
+
+                        if ($assets->isEmpty()) {
+                            Notification::make()
+                                ->title(__('No disposing assets selected'))
+                                ->body(__('Please select hardware assets with Disposing status.'))
+                                ->warning()
+                                ->send();
+
+                            return;
+                        }
+
+                        $assets->loadMissing(['hardware', 'purchases.vendor', 'lifecycle', 'model.brand']);
+
+                        $service = new \App\Services\AssetDisposalExportService();
+                        $result = $service->export($assets);
+
+                        if (!$result) {
+                            Notification::make()
+                                ->title(__('Unable to export disposal report'))
+                                ->body(__('The template file is missing. Please contact the administrator.'))
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
+
+                        return response()->download($result)->deleteFileAfterSend(true);
+                    }),
+                DeleteBulkAction::make()
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
+                        foreach ($records as $record) {
+                            $asset = \App\Models\Asset::find($record->asset_id);
+                            if ($asset) {
+                                $asset->delete();
+                            }
+                        }
+                        Notification::make()
+                            ->title(__('Hardware Records Deleted'))
+                            ->success()
+                            ->send();
+                    }),
+                BulkAction::make('bulk_outbound')
+                    ->label(__('Bulk Outbound (Dispatch)'))
+                    ->icon('heroicon-o-arrow-up-tray')
+                    ->color('success')
+                    ->deselectRecordsAfterCompletion()
+                    ->requiresConfirmation()
+                    ->form([
+                        Select::make('employee_id')
+                            ->label(__('Assign To Employee'))
+                            ->searchable()
+                            ->getSearchResultsUsing(fn (string $search): array => static::searchEmployees($search))
+                            ->getOptionLabelUsing(fn ($value): ?string => static::getEmployeeOptionLabel($value))
+                            ->required(),
+                        DatePicker::make('start_date')
+                            ->label(__('Assignment Start Date'))
+                            ->default(now())
+                            ->required()
+                            ->native(false)
+                            ->displayFormat(__('date_format')),
+                        Textarea::make('reason')
+                            ->label(__('Reason / Condition Notes'))
+                            ->placeholder(__('e.g., New hire, Replacement, etc.'))
+                            ->required()
+                            ->columnSpanFull(),
+                    ])
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records, array $data) {
+                        DB::beginTransaction();
+                        try {
+                            $targetUser = User::where('manv', $data['employee_id'])->first();
+                            if (!$targetUser) {
+                                throw new \Exception('Target employee not found.');
+                            }
+
+                            $toUserName = $targetUser->name;
+                            $reason = $data['reason'] ?? __('No reason provided');
+                            $activeStatus = AssignmentStatus::findByEnglishName('Active');
+
+                            $newAssignmentIds = [];
+
+                            foreach ($records as $record) {
+                                // 1. If there's an existing assignment that is a "dummy" warehouse assignment, end it
+                                if ($record->id !== null && empty($record->employee_id)) {
+                                    $record->update([
+                                        'end_date' => now(),
+                                    ]);
+                                }
+
+                                // 2. Create the NEW active assignment for the employee
+                                $newAssignment = Assignment::create([
+                                    'asset_id' => $record->asset_id,
+                                    'employee_id' => $data['employee_id'],
+                                    'assignment_status' => $activeStatus->id,
+                                    'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
+                                    'remarks' => $reason,
+                                ]);
+
+                                // Sync Asset Status
+                                \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
+
+                                $newAssignmentIds[] = $newAssignment->id;
+                            }
+
+                            if (!empty($newAssignmentIds)) {
+                                // 3. Create ONE Handover (Outbound) for all these new assignments
+                                $handoverService = app(\App\Services\HandoverService::class);
+                                $handoverService->createHandover(
+                                    $targetUser->id, // Recipient is Employee
+                                    'Outbound',
+                                    "Bàn giao từ kho IT cho {$toUserName}. Lý do: {$reason}",
+                                    $newAssignmentIds,
+                                    null,
+                                    auth()->id() // Transferor = The Admin
+                                );
+                            }
+
+                            DB::commit();
+
+                            Notification::make()
+                                ->title(__('Assets Dispatched Successfully'))
+                                ->success()
+                                ->send();
+
+                        } catch (\Exception $e) {
+                            DB::rollBack();
+                            Log::error('Bulk Outbound Action Error: ' . $e->getMessage());
+                            Notification::make()
+                                ->title(__('Error processing Bulk Outbound'))
+                                ->danger()
+                                ->send();
+                            throw $e;
+                        }
+                    }),
+                BulkAction::make('bulk_inbound')
+                    ->label(__('Bulk Inbound (Return)'))
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->color('danger')
+                    ->deselectRecordsAfterCompletion()
+                    ->requiresConfirmation()
+                    ->form([
+                        Textarea::make('reason')
+                            ->label(__('Reason / Condition Notes'))
+                            ->placeholder(__('e.g., Broken, Employee resigned, etc.'))
+                            ->required()
+                            ->columnSpanFull(),
+                    ])
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records, array $data) {
+                        DB::beginTransaction();
+                        try {
+                            $reason = $data['reason'] ?? __('No reason provided');
+                            $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
+
+                            // Group records by employee_id so we generate one handover per person
+                            $recordsByEmployee = $records->groupBy('employee_id');
+
+                            $handoverService = app(\App\Services\HandoverService::class);
+
+                            foreach ($recordsByEmployee as $employeeId => $employeeRecords) {
+                                $fromUser = User::where('manv', $employeeId)->first();
+                                $fromUserName = $fromUser ? $fromUser->name : __('Unknown');
+
+                                $oldAssignmentIds = [];
+
+                                foreach ($employeeRecords as $record) {
+                                    if ($record->id === null || empty($record->employee_id) || $record->assignment_status === $inactiveStatus->id) {
+                                        continue; // skip unassigned or already inactive records
+                                    }
+
+                                    // 1. End the current assignment
+                                    $record->update([
+                                        'assignment_status' => $inactiveStatus->id,
+                                        'end_date' => now(),
+                                    ]);
+
+                                    $oldAssignmentIds[] = $record->id;
+
+                                    // 2. Create a NEW empty assignment for the Warehouse so it shows as "Không gán cho ai"
+                                    $newAssignment = Assignment::create([
+                                        'asset_id' => $record->asset_id,
+                                        'employee_id' => null,
+                                        'assignment_status' => $inactiveStatus->id,
+                                        'start_date' => now()->format('Y-m-d'),
+                                        'remarks' => __('Returned to IT Warehouse') . ". " . $reason,
+                                    ]);
+
+                                    // Sync Asset Status
+                                    \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
+                                }
+
+                                if (!empty($oldAssignmentIds)) {
+                                    // 3. Create Handover (Inbound) attached to all ended assignments of this user
+                                    $handoverService->createHandover(
+                                        null, // Recipient is IT (Admin)
+                                        'Inbound',
+                                        "Thu hồi về kho IT từ {$fromUserName}. Lý do: {$reason}",
+                                        $oldAssignmentIds,
+                                        null,
+                                        $fromUser ? $fromUser->id : null // transferor_id = Employee
+                                    );
+                                }
+                            }
+
+                            DB::commit();
+
+                            Notification::make()
+                                ->title(__('Assets Recalled Successfully'))
+                                ->success()
+                                ->send();
+
+                        } catch (\Exception $e) {
+                            DB::rollBack();
+                            Log::error('Bulk Inbound Action Error: ' . $e->getMessage());
+                            Notification::make()
+                                ->title(__('Error processing Bulk Inbound'))
+                                ->danger()
+                                ->send();
+                            throw $e;
+                        }
+                    }),
+                BulkAction::make('bulk_transfer')
+                    ->label(__('Bulk Transfer'))
+                    ->icon('heroicon-o-arrows-right-left')
+                    ->color('primary')
+                    ->deselectRecordsAfterCompletion()
+                    ->requiresConfirmation()
+                    ->form([
+                        Select::make('employee_id')
+                            ->label(__('To Employee'))
+                            ->placeholder(__('Select from registered employees'))
+                            ->searchable()
+                            ->getSearchResultsUsing(function (string $search): array {
+                                $search = trim($search);
+                                return User::query()
+                                    ->where(function ($query) use ($search) {
+                                        $terms = preg_split('/\s+/', $search) ?: [];
+                                        foreach ($terms as $term) {
+                                            $term = trim($term);
+                                            if ($term === '')
+                                                continue;
+                                            $query->where(function ($q) use ($term) {
+                                                $q->where('manv', 'like', "%{$term}%")
+                                                    ->orWhere('name', 'like', "%{$term}%")
+                                                    ->orWhere('department', 'like', "%{$term}%");
+                                            });
+                                        }
+                                    })
+                                    ->limit(50)
+                                    ->get()
+                                    ->mapWithKeys(function (User $user): array {
+                                        $label = "{$user->manv} - {$user->name}";
+                                        if ($user->department) {
+                                            $label .= " ({$user->department})";
+                                        }
+                                        return [$user->manv => $label];
+                                    })
+                                    ->toArray();
+                            })
+                            ->getOptionLabelUsing(function ($value): ?string {
+                                if (!$value)
+                                    return null;
+                                $user = User::query()->where('manv', (string) $value)->first();
+                                if (!$user)
+                                    return (string) $value;
+                                $label = "{$user->manv} - {$user->name}";
+                                if ($user->department) {
+                                    $label .= " ({$user->department})";
+                                }
+                                return $label;
+                            })
+                            ->required(),
+                        Select::make('transfer_type')
+                            ->label(__('Transfer Order Type'))
+                            ->options([
+                                'direct' => __('Direct Transfer (A -> B)'),
+                                'indirect' => __('Via IT Warehouse (A -> Warehouse -> B)'),
+                            ])
+                            ->default('direct')
+                            ->required(),
+                        DatePicker::make('start_date')
+                            ->label(__('Start Date'))
+                            ->native(false)
+                            ->required()
+                            ->default(now()),
+                        Textarea::make('reason')
+                            ->label(__('Reason for Transfer'))
+                            ->placeholder(__('e.g., Department change, Equipment upgrade, etc.'))
+                            ->required()
+                            ->columnSpanFull(),
+                    ])
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records, array $data) {
+                        DB::beginTransaction();
+                        try {
+                            $targetUser = User::where('manv', $data['employee_id'])->first();
+                            if (!$targetUser) {
+                                throw new \Exception('Target employee not found.');
+                            }
+
+                            $toUserName = $targetUser->name;
+                            $reason = $data['reason'] ?? __('No reason provided');
+                            $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
+                            $activeStatus = AssignmentStatus::findByEnglishName('Active');
+
+                            $handoverService = app(\App\Services\HandoverService::class);
+
+                            // Group records by sender (employee_id) so we create a distinct transfer protocol for each sender to the recipient
+                            $recordsBySender = $records->groupBy('employee_id');
+
+                            foreach ($recordsBySender as $senderId => $senderRecords) {
+                                $fromUser = User::where('manv', $senderId)->first();
+                                $fromUserName = $fromUser ? $fromUser->name : __('Unknown');
+
+                                $newAssignmentIds = [];
+                                $oldAssignmentIds = [];
+
+                                foreach ($senderRecords as $record) {
+                                    if ($record->id === null || empty($record->employee_id) || $record->assignment_status === $inactiveStatus->id) {
+                                        continue; // skip unassigned or already inactive records
+                                    }
+
+                                    // 1. End current assignment
+                                    $record->update([
+                                        'assignment_status' => $inactiveStatus->id,
+                                        'end_date' => now(),
+                                    ]);
+                                    $oldAssignmentIds[] = $record->id;
+
+                                    if ($data['transfer_type'] === 'direct') {
+                                        // 2. Create the NEW active assignment for target employee
+                                        $newAssignment = Assignment::create([
+                                            'asset_id' => $record->asset_id,
+                                            'employee_id' => $data['employee_id'],
+                                            'assignment_status' => $activeStatus->id,
+                                            'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
+                                            'remarks' => $reason,
+                                        ]);
+
+                                        // Sync Asset Status
+                                        \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
+                                        $newAssignmentIds[] = $newAssignment->id;
+                                    } else {
+                                        // Indirect via Warehouse
+                                        // 2a. Create Warehouse assignment
+                                        $warehouseAssignment = Assignment::create([
+                                            'asset_id' => $record->asset_id,
+                                            'employee_id' => null,
+                                            'assignment_status' => $inactiveStatus->id,
+                                            'start_date' => now()->format('Y-m-d'),
+                                            'remarks' => __('Returned to IT Warehouse') . ". " . $reason,
+                                        ]);
+                                        \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($warehouseAssignment);
+
+                                        // 2b. Create target employee assignment
+                                        $newAssignment = Assignment::create([
+                                            'asset_id' => $record->asset_id,
+                                            'employee_id' => $data['employee_id'],
+                                            'assignment_status' => $activeStatus->id,
+                                            'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
+                                            'remarks' => $reason,
+                                        ]);
+                                        \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
+                                        $newAssignmentIds[] = $newAssignment->id;
+                                    }
+                                }
+
+                                // 3. Create handover protocol(s)
+                                if ($data['transfer_type'] === 'direct') {
+                                    if (!empty($newAssignmentIds)) {
+                                        $handoverService->createHandover(
+                                            $targetUser->id,
+                                            'Transfer',
+                                            "Điều chuyển trực tiếp từ {$fromUserName} sang {$toUserName}. Lý do: {$reason}",
+                                            $newAssignmentIds,
+                                            null,
+                                            $fromUser ? $fromUser->id : null
+                                        );
+                                    }
+                                } else {
+                                    // Indirect: 1 Inbound + 1 Outbound
+                                    if (!empty($oldAssignmentIds)) {
+                                        $handoverService->createHandover(
+                                            null,
+                                            'Inbound',
+                                            "Thu hồi về kho IT từ {$fromUserName}. Lý do: {$reason}",
+                                            $oldAssignmentIds,
+                                            null,
+                                            $fromUser ? $fromUser->id : null
+                                        );
+                                    }
+                                    if (!empty($newAssignmentIds)) {
+                                        $handoverService->createHandover(
+                                            $targetUser->id,
+                                            'Outbound',
+                                            "Bàn giao từ kho IT cho {$toUserName}. Lý do: {$reason}",
+                                            $newAssignmentIds,
+                                            null,
+                                            auth()->id()
+                                        );
+                                    }
+                                }
+                            }
+
+                            DB::commit();
+
+                            Notification::make()
+                                ->title(__('Assets Transferred Successfully'))
+                                ->success()
+                                ->send();
+
+                        } catch (\Exception $e) {
+                            DB::rollBack();
+                            Log::error('Bulk Transfer Action Error: ' . $e->getMessage());
+                            Notification::make()
+                                ->title(__('Error processing Bulk Transfer'))
+                                ->danger()
+                                ->send();
+                            throw $e;
+                        }
+                    }),
+            ]),
+        ];
+    }
+
+    protected static function getActions(): array
+    {
+        return [
+            ActionGroup::make([
+                ViewAction::make()
+                    ->label(__('View Detailed Hardware'))
+                    ->url(fn(Assignment $record) => \App\Filament\Resources\AssignmentResource::getUrl('view', [
+                        'record' => $record->id ?: "asset_" . $record->asset_id
+                    ])),
+                EditAction::make()
+                    ->label(__('Edit Assignment'))
+                    ->url(fn(Assignment $record) => \App\Filament\Resources\AssignmentResource::getUrl('edit', [
+                        'record' => $record->id ?: "asset_" . $record->asset_id
+                    ])),
+                DeleteAction::make('delete')
+                    ->label(__('Delete'))
+                    ->modalHeading(__('Delete Hardware / Assignment'))
+                    ->modalDescription(__('Are you sure you want to delete this hardware? This will remove the asset entirely from the system, including any active assignments.'))
+                    ->action(function (Assignment $record) {
+                        $assetId = $record->asset_id;
+                        $asset = \App\Models\Asset::find($assetId);
+                        if ($asset) {
+                            $asset->delete();
+                            Notification::make()
+                                ->title(__('Hardware Deleted'))
+                                ->success()
+                                ->send();
+                        }
+                    }),
+                TableAction::make('update_status')
+                    ->label(__('Update Status'))
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('info')
+                    ->hidden(fn($record) => $record->id === null)
+                    ->form([
+                        Select::make('asset_status')
+                            ->label(__('Status'))
+                            ->options(fn() => \App\Models\AssetStatus::pluck('asset_status', 'id'))
+                            ->required(),
+                    ])
+                    ->action(function (Assignment $record, array $data) {
+                        $asset = \App\Models\Asset::find($record->asset_id);
+                        if ($asset) {
+                            $asset->update(['asset_status' => $data['asset_status']]);
+                            Notification::make()
+                                ->title(__('Status Updated'))
+                                ->success()
+                                ->send();
+                        }
+                    }),
+                TableAction::make('create_handover')
+                    ->label(__('Create Handover'))
+                    ->icon('heroicon-o-document-plus')
+                    ->color('success')
+                    ->hidden(fn (Assignment $record) => ! AssignmentActionVisibility::canCreateHandover($record))
+                    ->form([
+                        Select::make('type')
+                            ->label(__('Protocol Type'))
+                            ->options([
+                                'Outbound' => __('Outbound'),
+                                'Inbound' => __('Inbound'),
+                                'Transfer' => __('Transfer'),
+                            ])
+                            ->default('Outbound')
+                            ->required(),
+                        Textarea::make('condition_notes')
+                            ->label(__('Condition Notes'))
+                            ->required(),
+                    ])
+                    ->action(function (Assignment $record, array $data) {
+                        $service = app(\App\Services\HandoverService::class);
+                        $service->createHandover(
+                            $record->user ? $record->user->id : null,
+                            $data['type'],
+                            $data['condition_notes'],
+                            [$record->id]
+                        );
+
+                        Notification::make()
+                            ->title(__('Handover Created'))
+                            ->success()
+                            ->send();
+                    }),
+                \App\Filament\Resources\AssignmentResource\Actions\InboundAction::make(),
+                \App\Filament\Resources\AssignmentResource\Actions\OutboundAction::make(),
+                TransferAction::make(),
+                // OptionToBuyAction::make(),
+                ApproveSaleAction::makeForAssignment(),
+            ])
+        ];
+    }
+    protected static function searchEmployees(string $search): array
+    {
+        $search = trim($search);
+
+        return User::query()
+            ->where(function ($query) use ($search) {
+                $terms = preg_split('/\s+/', $search) ?: [];
+
+                foreach ($terms as $term) {
+                    $term = trim($term);
+
+                    if ($term === '') {
+                        continue;
+                    }
+
+                    $query->where(function ($q) use ($term) {
+                        $q->where('manv', 'like', "%{$term}%")
+                            ->orWhere('name', 'like', "%{$term}%")
+                            ->orWhere('department', 'like', "%{$term}%");
+                    });
+                }
+            })
+            ->limit(50)
+            ->get()
+            ->mapWithKeys(fn (User $user): array => [
+                $user->manv => static::formatEmployeeOption($user),
+            ])
+            ->toArray();
+    }
+
+    protected static function getEmployeeOptionLabel($value): ?string
+    {
+        if (! $value) {
+            return null;
+        }
+
+        $user = User::query()->where('manv', (string) $value)->first();
+
+        return $user ? static::formatEmployeeOption($user) : (string) $value;
+    }
+
+    protected static function formatEmployeeOption(User $user): string
+    {
+        $label = "{$user->name} - {$user->manv}";
+
+        if ($user->department) {
+            $label .= " ({$user->department})";
+        }
+
+        return $label;
+    }
+}
