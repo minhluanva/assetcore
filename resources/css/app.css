@@ -4,7 +4,7 @@
 @tailwind variants;
 
 body {
-    font-family: "Inter", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
 /* Background image for the login page */
@@ -321,4 +321,3 @@ body {
 .fi-ta-content.animate-pulse {
     animation-duration: 1.2s !important;
 }
-
