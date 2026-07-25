@@ -4,7 +4,19 @@
 @tailwind variants;
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: "Segoe UI Semibold", "Segoe UI", -apple-system, BlinkMacSystemFont, "Roboto", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 500;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* Enhance text contrast and boldness across tables, forms, and navigation */
+.fi-ta-cell,
+.fi-ta-header-cell,
+.fi-form-field-label,
+.fi-sidebar-item-label,
+.fi-btn-label {
+    font-weight: 500 !important;
 }
 
 /* Background image for the login page */

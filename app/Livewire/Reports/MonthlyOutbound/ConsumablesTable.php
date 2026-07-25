@@ -75,8 +75,7 @@ class ConsumablesTable extends Component implements HasForms, HasTable
                     ->date('d/m/Y')
                     ->sortable(),
             ])
-            ->defaultSort('outbound_date', 'desc')
-            ->poll('30s');
+            ->defaultSort('outbound_date', 'desc');
     }
 
     public function makeFilamentTranslatableContentDriver(): ?TranslatableContentDriver

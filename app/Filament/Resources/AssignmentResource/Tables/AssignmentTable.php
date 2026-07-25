@@ -48,8 +48,8 @@ class AssignmentTable
                 // ưu tiên bản ghi gán Active (hoặc end_date null), nếu không có mới lấy MAX(id)
                 $query->rightJoin('assets', 'assignments.asset_id', '=', 'assets.id')
                     ->where(function ($q) use ($activeCond) {
-                        $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
-                            $subQuery->select(DB::raw("
+                    $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
+                        $subQuery->select(DB::raw("
                                 SUBSTRING_INDEX(
                                     GROUP_CONCAT(
                                         id ORDER BY 
@@ -58,10 +58,10 @@ class AssignmentTable
                                     ), ',', 1
                                 )
                             "))
-                                ->from('assignments')
-                                ->groupBy('asset_id');
-                        })->orWhereNull('assignments.id');
-                    })
+                            ->from('assignments')
+                            ->groupBy('asset_id');
+                    })->orWhereNull('assignments.id');
+                })
                     ->where('assets.asset_type', 'hardware')
                     ->join('hardware', 'assets.id', '=', 'hardware.asset_id')
                     ->leftJoin('hardware_types', 'hardware.hardware_type', '=', 'hardware_types.id')
@@ -321,6 +321,7 @@ class AssignmentTable
                 }),
             SelectFilter::make('employee_id')
                 ->label(__('Filter by Employee Name'))
+                ->relationship('user', 'name')
                 ->searchable()
                 ->indicator(__('Employee')),
             SelectFilter::make('lifecycle_status')
@@ -359,11 +360,11 @@ class AssignmentTable
                             $isCode = e($record->asset?->hardware?->IS_Code ?? '');
                             $hardwareType = e($record->asset?->hardware?->hardwareType?->hardware_type ?? __('N/A'));
                             $specs = e(\Illuminate\Support\Str::limit($record->asset?->hardware?->specifications ?? __('N/A'), 50));
-                            
-                            $employeeName = $record->user 
+
+                            $employeeName = $record->user
                                 ? e($record->user->name) . ($record->user->manv ? " (" . e($record->user->manv) . ")" : "")
                                 : "<span class='text-gray-400'>" . e(__('Unassigned / In Stock')) . "</span>";
-                                
+
                             $status = e($record->asset?->assetStatus?->asset_status ?? __('N/A'));
                             $stt = $index + 1;
 

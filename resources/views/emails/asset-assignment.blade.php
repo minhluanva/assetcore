@@ -117,7 +117,7 @@
 
         <div class="content">
             <div class="logo">
-                <h2>First Balfour, Inc.</h2>
+                <h2>Matsuya R&D.</h2>
             </div>
 
             <p>Hello {{ $assignment->employee->first_name }},</p>
@@ -192,11 +192,11 @@
                 department.</p>
 
             <p>Thank you,<br>
-                First Balfour, Inc. IT Department</p>
+                Matsuya R&D. IT Department</p>
         </div>
 
         <div class="footer">
-            <p>&copy; {{ date('Y') }} First Balfour, Inc. All rights reserved.</p>
+            <p>&copy; {{ date('Y') }} Matsuya R&D. All rights reserved.</p>
             <p>This is an automated message. Please do not reply to this email.</p>
         </div>
     </div>

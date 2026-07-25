@@ -21,6 +21,8 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Filament\Support\Enums\MaxWidth;
 use App\Filament\Pages\Auth\Login as CustomLogin;
 use App\Http\Middleware\SetUserLocale;
+use Filament\FontProviders\LocalFontProvider;
+
 class AppPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
@@ -30,6 +32,7 @@ class AppPanelProvider extends PanelProvider
             ->id('app')
             ->path('app')
             ->spa()
+            ->font('system-ui', provider: LocalFontProvider::class)
             ->favicon(asset('favicon.png'))
             ->brandName('AssetCore')
             ->login(CustomLogin::class)
@@ -107,7 +110,7 @@ class AppPanelProvider extends PanelProvider
             ->databaseNotificationsPolling('300s')
             ->renderHook(
                 'panels::head.done',
-                fn (): string => '
+                fn(): string => '
                     <link rel="manifest" href="' . asset('manifest.json') . '">
                     <meta name="theme-color" content="#2563eb">
                     <link rel="apple-touch-icon" href="' . asset('icons/icon-192x192.png') . '">
@@ -115,11 +118,11 @@ class AppPanelProvider extends PanelProvider
             )
             ->renderHook(
                 'panels::user-menu.before',
-                fn (): string => view('filament.components.panel-switch')->render(),
+                fn(): string => view('filament.components.panel-switch')->render(),
             )
             ->renderHook(
                 'panels::body.end',
-                fn (): string => '
+                fn(): string => '
                     <script data-navigate-once>
                         if ("serviceWorker" in navigator) {
                             window.addEventListener("load", () => {

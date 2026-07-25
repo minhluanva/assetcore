@@ -93,8 +93,8 @@ class AssetsTable extends Component implements HasForms, HasTable
                     ->date('d/m/Y')
                     ->sortable(),
             ])
-            ->defaultSort('start_date', 'desc')
-            ->poll('30s');
+            ->defaultSort('start_date', 'desc');
+            // ->poll('30s');
     }
 
     public function makeFilamentTranslatableContentDriver(): ?TranslatableContentDriver

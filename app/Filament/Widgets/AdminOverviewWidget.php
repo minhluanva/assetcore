@@ -16,6 +16,8 @@ class AdminOverviewWidget extends BaseWidget
     protected static bool $isLazy = true;
 
     protected static ?int $sort = 1;
+    
+    protected static ?string $pollingInterval = null;
 
 
 

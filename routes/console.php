@@ -8,7 +8,7 @@ Schedule::command('assets:update-retired-status')
     ->at('02:00')
     ->name('update-retired-assets-status')
     ->appendOutputTo(storage_path('logs/scheduler.log'))
-    ->emailOutputOnFailure(['clark.wayne023@gmail.com'])
+    ->emailOutputOnFailure(['minhluan@vnmatsuya.com'])
     ->runInBackground();
 // Notify managers about assets nearing retirement
 Schedule::command('assetcore:check-lifecycle')

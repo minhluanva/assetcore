@@ -26,6 +26,8 @@ use Filament\Support\Enums\MaxWidth;
 use App\Filament\Pages\Auth\Login as CustomLogin;
 use App\Http\Middleware\SetUserLocale;
 use App\Filament\Pages\Auth\EditProfile;
+use Filament\FontProviders\LocalFontProvider;
+
 class AdminPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
@@ -34,6 +36,7 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->spa()
+            ->font('system-ui', provider: LocalFontProvider::class)
             ->favicon(asset('favicon.png'))
             ->brandName('AssetCore')
             ->login(CustomLogin::class)

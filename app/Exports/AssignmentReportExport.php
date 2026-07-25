@@ -29,7 +29,7 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                             id ORDER BY 
                                 (CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN 1 ELSE 0 END) DESC, 
                                 id DESC
-                        ), ',', 1
+                        ), ',', 1git 
                     ) as id
                 ")
                 ->groupBy('asset_id');

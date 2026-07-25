@@ -17,8 +17,8 @@ class AssetsTable
                 }
 
                 $monthParts = explode('/', $month);
-                $monthNum = (int)$monthParts[0];
-                $year = (int)$monthParts[1];
+                $monthNum = (int) $monthParts[0];
+                $year = (int) $monthParts[1];
 
                 $query = Assignment::query()
                     ->with(['asset.model.brand', 'asset.hardware', 'user', 'status'])
@@ -32,7 +32,7 @@ class AssetsTable
                     }
                 }
                 if ($department) {
-                    $query->whereHas('user', function($q) use ($department) {
+                    $query->whereHas('user', function ($q) use ($department) {
                         $q->where('department', $department);
                     });
                 }
@@ -106,8 +106,8 @@ class AssetsTable
                     ->date('d/m/Y')
                     ->sortable(),
             ])
-            ->defaultSort('start_date', 'desc')
-            ->poll('30s');
+            ->defaultSort('start_date', 'desc');
+            // ->poll('30s');
     }
 }
 

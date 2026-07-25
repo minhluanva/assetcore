@@ -165,9 +165,20 @@ class DeviceResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('export_excel')
+                        ->label(__('Export Selected Excel'))
+                        ->icon('heroicon-o-arrow-down-tray')
+                        ->color('success')
+                        ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
+                            return \Maatwebsite\Excel\Facades\Excel::download(
+                                new \App\Exports\DeviceExport($records),
+                                'devices_selected_' . now()->format('Y_m_d_His') . '.xlsx'
+                            );
+                        }),
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])
+            ->deselectAllRecordsWhenFiltered(false)
             ->defaultGroup('rack.name');
     }
 
