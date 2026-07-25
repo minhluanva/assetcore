@@ -39,17 +39,32 @@ class AssignmentTable
     {
         return $table
             ->modifyQueryUsing(function (Builder $query) {
-                // Chúng ta sẽ lấy từ bảng Assets làm gốc để hiện cả máy chưa gán
+                $activeStatusId = \App\Models\AssignmentStatus::findByEnglishName('Active')?->id;
+                $activeCond = $activeStatusId
+                    ? "(assignment_status = {$activeStatusId} OR end_date IS NULL)"
+                    : "end_date IS NULL";
+
+                // Chúng ta sẽ lấy từ bảng Assets làm gốc để hiện cả máy chưa gán,
+                // ưu tiên bản ghi gán Active (hoặc end_date null), nếu không có mới lấy MAX(id)
                 $query->rightJoin('assets', 'assignments.asset_id', '=', 'assets.id')
-                    ->where(function ($q) {
-                    $q->whereIn('assignments.id', function ($subQuery) {
-                        $subQuery->select(DB::raw('MAX(id)'))
-                            ->from('assignments')
-                            ->groupBy('asset_id');
-                    })->orWhereNull('assignments.id');
-                })
+                    ->where(function ($q) use ($activeCond) {
+                        $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
+                            $subQuery->select(DB::raw("
+                                SUBSTRING_INDEX(
+                                    GROUP_CONCAT(
+                                        id ORDER BY 
+                                            (CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN 1 ELSE 0 END) DESC, 
+                                            id DESC
+                                    ), ',', 1
+                                )
+                            "))
+                                ->from('assignments')
+                                ->groupBy('asset_id');
+                        })->orWhereNull('assignments.id');
+                    })
                     ->where('assets.asset_type', 'hardware')
                     ->join('hardware', 'assets.id', '=', 'hardware.asset_id')
+                    ->leftJoin('hardware_types', 'hardware.hardware_type', '=', 'hardware_types.id')
                     ->select('assignments.*', 'assets.id as asset_id', 'assets.id as asset_primary_id');
 
                 // Explicitly eager load all relationships
@@ -63,6 +78,7 @@ class AssignmentTable
             ->deferLoading()
             ->defaultPaginationPageOption(10)
             ->paginated([10, 25, 50])
+            ->deselectAllRecordsWhenFiltered(false)
             ->recordUrl(null);
     }
 
@@ -95,11 +111,9 @@ class AssignmentTable
                 })
                 ->sortable()
                 ->searchable(query: function ($query, string $search) {
-                    return $query->whereHas('asset', function ($q) use ($search) {
-                        $q->where('Asset_Code', 'like', "%{$search}%")
-                            ->orWhereHas('hardware', function ($q2) use ($search) {
-                                $q2->where('IS_Code', 'like', "%{$search}%");
-                            });
+                    return $query->where(function ($q) use ($search) {
+                        $q->where('assets.Asset_Code', 'like', "%{$search}%")
+                            ->orWhere('hardware.IS_Code', 'like', "%{$search}%");
                     });
                 })
                 ->url(function (Assignment $record): ?string {
@@ -111,7 +125,9 @@ class AssignmentTable
                 }),
             TextColumn::make('asset.hardware.hardwareType.hardware_type')
                 ->label(__('Hardware Type'))
-                ->searchable()
+                ->searchable(query: function ($query, string $search) {
+                    return $query->where('hardware_types.hardware_type', 'like', "%{$search}%");
+                })
                 ->sortable()
                 ->placeholder(__('N/A')),
             TextColumn::make('asset.hardware.specifications')
@@ -119,7 +135,9 @@ class AssignmentTable
                 ->limit(40)
                 ->tooltip(fn($record) => $record->asset?->hardware?->specifications)
                 ->toggleable(isToggledHiddenByDefault: false)
-                ->searchable()
+                ->searchable(query: function ($query, string $search) {
+                    return $query->where('hardware.specifications', 'like', "%{$search}%");
+                })
                 ->placeholder(__('N/A')),
             TextColumn::make('user.name')
                 ->label(__('Employee'))
@@ -137,8 +155,8 @@ class AssignmentTable
         ");
                 })
                 ->searchable(query: function ($query, string $search) {
-                    return $query->whereHas('user', function ($query) use ($search) {
-                        $query->where('name', 'like', "%{$search}%")
+                    return $query->whereHas('user', function ($inner) use ($search) {
+                        $inner->where('name', 'like', "%{$search}%")
                             ->orWhere('manv', 'like', "%{$search}%")
                             ->orWhere('department', 'like', "%{$search}%");
                     });
@@ -326,6 +344,74 @@ class AssignmentTable
     {
         return [
             BulkActionGroup::make([
+                BulkAction::make('view_selected')
+                    ->label(__('View Selected List'))
+                    ->icon('heroicon-o-queue-list')
+                    ->color('info')
+                    ->modalWidth('4xl')
+                    ->modalHeading(__('Selected Assets List'))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel(__('Close'))
+                    ->form(function (\Illuminate\Database\Eloquent\Collection $records) {
+                        $rows = '';
+                        foreach ($records as $index => $record) {
+                            $assetCode = e($record->asset?->Asset_Code ?? __('N/A'));
+                            $isCode = e($record->asset?->hardware?->IS_Code ?? '');
+                            $hardwareType = e($record->asset?->hardware?->hardwareType?->hardware_type ?? __('N/A'));
+                            $specs = e(\Illuminate\Support\Str::limit($record->asset?->hardware?->specifications ?? __('N/A'), 50));
+                            
+                            $employeeName = $record->user 
+                                ? e($record->user->name) . ($record->user->manv ? " (" . e($record->user->manv) . ")" : "")
+                                : "<span class='text-gray-400'>" . e(__('Unassigned / In Stock')) . "</span>";
+                                
+                            $status = e($record->asset?->assetStatus?->asset_status ?? __('N/A'));
+                            $stt = $index + 1;
+
+                            $rows .= "
+                                <tr class='border-b border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50'>
+                                    <td class='px-3 py-2 text-center text-sm font-medium text-gray-500 dark:text-gray-400'>{$stt}</td>
+                                    <td class='px-3 py-2 text-sm font-semibold text-primary-600 dark:text-primary-400'>
+                                        {$assetCode}
+                                        " . ($isCode ? "<div class='text-xs text-gray-400 font-normal'>{$isCode}</div>" : "") . "
+                                    </td>
+                                    <td class='px-3 py-2 text-sm text-gray-700 dark:text-gray-300'>{$hardwareType}</td>
+                                    <td class='px-3 py-2 text-sm text-gray-600 dark:text-gray-400' title='{$specs}'>{$specs}</td>
+                                    <td class='px-3 py-2 text-sm text-gray-700 dark:text-gray-300'>{$employeeName}</td>
+                                    <td class='px-3 py-2 text-sm text-gray-700 dark:text-gray-300'>{$status}</td>
+                                </tr>
+                            ";
+                        }
+
+                        $tableHtml = "
+                            <div class='overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 max-h-[60vh]'>
+                                <table class='w-full text-left border-collapse'>
+                                    <thead class='bg-gray-100 dark:bg-gray-800 text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider sticky top-0'>
+                                        <tr>
+                                            <th class='px-3 py-2.5 text-center'>#</th>
+                                            <th class='px-3 py-2.5'>" . e(__('Asset Code')) . "</th>
+                                            <th class='px-3 py-2.5'>" . e(__('Hardware Type')) . "</th>
+                                            <th class='px-3 py-2.5'>" . e(__('Specifications')) . "</th>
+                                            <th class='px-3 py-2.5'>" . e(__('Employee')) . "</th>
+                                            <th class='px-3 py-2.5'>" . e(__('Status')) . "</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class='divide-y divide-gray-200 dark:divide-gray-700 bg-white dark:bg-gray-900'>
+                                        {$rows}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class='mt-2 text-right text-xs text-gray-500 dark:text-gray-400 font-medium'>
+                                " . e(__('Total selected')) . ": " . count($records) . "
+                            </div>
+                        ";
+
+                        return [
+                            \Filament\Forms\Components\Placeholder::make('selected_records_view')
+                                ->label('')
+                                ->content(new \Illuminate\Support\HtmlString($tableHtml)),
+                        ];
+                    })
+                    ->action(fn() => null),
                 BulkAction::make('export_disposal')
                     ->label(__('Export Disposal Report'))
                     ->icon('heroicon-o-document-text')
@@ -393,8 +479,8 @@ class AssignmentTable
                         Select::make('employee_id')
                             ->label(__('Assign To Employee'))
                             ->searchable()
-                            ->getSearchResultsUsing(fn (string $search): array => static::searchEmployees($search))
-                            ->getOptionLabelUsing(fn ($value): ?string => static::getEmployeeOptionLabel($value))
+                            ->getSearchResultsUsing(fn(string $search): array => static::searchEmployees($search))
+                            ->getOptionLabelUsing(fn($value): ?string => static::getEmployeeOptionLabel($value))
                             ->required(),
                         DatePicker::make('start_date')
                             ->label(__('Assignment Start Date'))
@@ -818,7 +904,7 @@ class AssignmentTable
                     ->label(__('Create Handover'))
                     ->icon('heroicon-o-document-plus')
                     ->color('success')
-                    ->hidden(fn (Assignment $record) => ! AssignmentActionVisibility::canCreateHandover($record))
+                    ->hidden(fn(Assignment $record) => !AssignmentActionVisibility::canCreateHandover($record))
                     ->form([
                         Select::make('type')
                             ->label(__('Protocol Type'))
@@ -879,7 +965,7 @@ class AssignmentTable
             })
             ->limit(50)
             ->get()
-            ->mapWithKeys(fn (User $user): array => [
+            ->mapWithKeys(fn(User $user): array => [
                 $user->manv => static::formatEmployeeOption($user),
             ])
             ->toArray();
@@ -887,7 +973,7 @@ class AssignmentTable
 
     protected static function getEmployeeOptionLabel($value): ?string
     {
-        if (! $value) {
+        if (!$value) {
             return null;
         }
 

@@ -31,19 +31,19 @@ class SuppliesSuggestionService
             ->get()
             ->map(function ($item) use ($requestThreshold, $userThreshold) {
                 $material = Material::find($item->material_id);
-                
+
                 $item->material_name = $material?->material_name ?? 'Unknown';
                 $item->material_code = $material?->material_code ?? 'N/A';
                 $item->current_stock = $material?->current_stock ?? 0;
                 $item->unit = $material?->unit ?? '';
-                
+
                 // Logic for "Repetition Index"
                 $item->is_high_repetition = ($item->total_requests >= $requestThreshold) && ($item->unique_users >= $userThreshold);
-                
+
                 // Suggested order quantity (simple average of last periods, adjusted for stock)
                 $avgPerMonth = $item->total_approved_qty / 6; // analyze 6 months
                 $item->suggested_order_qty = max(0, ceil($avgPerMonth * 3) - $item->current_stock); // suggested for 3 months ahead
-
+    
                 return $item;
             })
             ->filter(fn($item) => $item->is_high_repetition); // Only suggest high repetition items

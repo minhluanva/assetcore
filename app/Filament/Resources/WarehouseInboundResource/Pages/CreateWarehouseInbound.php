@@ -28,16 +28,16 @@ class CreateWarehouseInbound extends CreateRecord
         }
 
         $items = $data['items'] ?? null;
-        if (! is_array($items) || count($items) === 0) {
+        if (!is_array($items) || count($items) === 0) {
             return WarehouseInbound::create($data);
         }
 
         $base = [
-            'invoice_code'    => $data['invoice_code'] ?? null,
-            'receipt_number'  => $data['receipt_number'] ?? null,
-            'vendor_id'       => $data['vendor_id'] ?? null,
+            'invoice_code' => $data['invoice_code'] ?? null,
+            'receipt_number' => $data['receipt_number'] ?? null,
+            'vendor_id' => $data['vendor_id'] ?? null,
             'warehouse_month' => $data['warehouse_month'] ?? null,
-            'warehouse_date'  => $data['warehouse_date'] ?? null,
+            'warehouse_date' => $data['warehouse_date'] ?? null,
         ];
 
         $first = null;
@@ -50,17 +50,17 @@ class CreateWarehouseInbound extends CreateRecord
 
             $payload = array_merge($base, [
                 'peripheral_type_id' => $item['peripheral_type_id'] ?? null,
-                'material_id'        => $item['material_id'] ?? null,
-                'unit'               => $material?->unit ?? ($item['unit'] ?? null),
-                'quantity'           => $item['quantity'] ?? 0,
-                'total_price'        => $item['total_price'] ?? 0,
-                'notes'              => $item['notes'] ?? null,
+                'material_id' => $item['material_id'] ?? null,
+                'unit' => $material?->unit ?? ($item['unit'] ?? null),
+                'quantity' => $item['quantity'] ?? 0,
+                'total_price' => $item['total_price'] ?? 0,
+                'notes' => $item['notes'] ?? null,
             ]);
 
             $created = WarehouseInbound::create($payload);
             $first ??= $created;
 
-            if (! empty($payload['peripheral_type_id'])) {
+            if (!empty($payload['peripheral_type_id'])) {
                 $typeIds[] = (int) $payload['peripheral_type_id'];
             }
         }
@@ -83,7 +83,7 @@ class CreateWarehouseInbound extends CreateRecord
         // Cập nhật tồn kho
         $warehouseService = new WarehouseService();
         $typeIds = $this->createdPeripheralTypeIds;
-        if (empty($typeIds) && ! empty($this->record?->peripheral_type_id)) {
+        if (empty($typeIds) && !empty($this->record?->peripheral_type_id)) {
             $typeIds = [(int) $this->record->peripheral_type_id];
         }
 

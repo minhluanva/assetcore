@@ -90,15 +90,17 @@ class SupplyRequestResource extends Resource
                                 ->label(__('Checkout Summary'))
                                 ->content(function (Forms\Get $get) {
                                     $cart = $get('cart');
-                                    if (empty($cart) || !is_array($cart)) return __('No items selected.');
-                                    
+                                    if (empty($cart) || !is_array($cart))
+                                        return __('No items selected.');
+
                                     $html = "<div class='space-y-4'>";
                                     foreach ($cart as $matId => $qty) {
                                         $mat = \App\Models\Material::find($matId);
-                                        if (!$mat) continue;
-                                        
+                                        if (!$mat)
+                                            continue;
+
                                         $name = is_array($mat->material_name) ? ($mat->material_name[app()->getLocale()] ?? $mat->material_name['en'] ?? '') : $mat->material_name;
-                                        
+
                                         $html .= "
                                         <div class='p-4 bg-primary-50 rounded-xl border border-primary-100 flex items-center justify-between'>
                                             <div>
@@ -121,8 +123,8 @@ class SupplyRequestResource extends Resource
                                 ->columnSpanFull(),
                         ])->columns(1),
                 ])
-                ->columnSpanFull()
-                ->skippable(),
+                    ->columnSpanFull()
+                    ->skippable(),
             ]);
     }
 
@@ -138,7 +140,7 @@ class SupplyRequestResource extends Resource
                     ->label(__('Material'))
                     ->searchable()
                     ->sortable()
-                    ->formatStateUsing(fn ($state) => is_array($state) ? ($state[app()->getLocale()] ?? $state['en'] ?? '') : $state),
+                    ->formatStateUsing(fn($state) => is_array($state) ? ($state[app()->getLocale()] ?? $state['en'] ?? '') : $state),
                 Tables\Columns\TextColumn::make('quantity')
                     ->label(__('Qty Req.'))
                     ->numeric()
@@ -151,13 +153,13 @@ class SupplyRequestResource extends Resource
                 Tables\Columns\TextColumn::make('status')
                     ->label(__('Status'))
                     ->badge()
-                    ->color(fn (string $state): string => match ($state) {
+                    ->color(fn(string $state): string => match ($state) {
                         'pending' => 'warning',
                         'approved' => 'success',
                         'rejected' => 'danger',
                         default => 'gray',
                     })
-                    ->formatStateUsing(fn (string $state): string => __($state))
+                    ->formatStateUsing(fn(string $state): string => __($state))
                     ->sortable(),
                 Tables\Columns\TextColumn::make('user_note')
                     ->label(__('Your Note'))
@@ -169,7 +171,7 @@ class SupplyRequestResource extends Resource
                     ->wrap()
                     ->placeholder('-'),
             ])
-            ->modifyQueryUsing(fn (Builder $query) => $query
+            ->modifyQueryUsing(fn(Builder $query) => $query
                 ->where('user_id', Auth::id())
                 ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
                 ->orderByDesc('created_at'))
@@ -184,14 +186,14 @@ class SupplyRequestResource extends Resource
                             ->orderByDesc('year')
                             ->pluck('year')
                             ->filter()
-                            ->map(fn ($year) => (string) $year)
+                            ->map(fn($year) => (string) $year)
                             ->values();
 
                         return $years->combine($years)->toArray();
                     })
-                    ->query(fn (Builder $query, array $data): Builder => $query->when(
+                    ->query(fn(Builder $query, array $data): Builder => $query->when(
                         filled($data['value'] ?? null),
-                        fn (Builder $query) => $query->whereYear('created_at', (int) $data['value'])
+                        fn(Builder $query) => $query->whereYear('created_at', (int) $data['value'])
                     )),
                 Tables\Filters\SelectFilter::make('month')
                     ->label(__('Month'))
@@ -209,9 +211,9 @@ class SupplyRequestResource extends Resource
                         '11' => __('November'),
                         '12' => __('December'),
                     ])
-                    ->query(fn (Builder $query, array $data): Builder => $query->when(
+                    ->query(fn(Builder $query, array $data): Builder => $query->when(
                         filled($data['value'] ?? null),
-                        fn (Builder $query) => $query->whereMonth('created_at', (int) $data['value'])
+                        fn(Builder $query) => $query->whereMonth('created_at', (int) $data['value'])
                     )),
             ])
             ->actions([
@@ -262,7 +264,7 @@ class SupplyRequestResource extends Resource
                             ]),
                     ]),
                 Tables\Actions\DeleteAction::make()
-                    ->hidden(fn ($record) => $record->status !== 'pending'),
+                    ->hidden(fn($record) => $record->status !== 'pending'),
             ])
             ->defaultPaginationPageOption(5)
             ->bulkActions([

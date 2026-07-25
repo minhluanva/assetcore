@@ -59,7 +59,7 @@ class HandoverResource extends Resource
             ->modifyQueryUsing(function (Builder $query) {
                 return static::applyNeedsSignatureFirstSort($query)->where(function ($q) {
                     $q->where('user_id', Auth::id())
-                      ->orWhere('transferor_id', Auth::id());
+                        ->orWhere('transferor_id', Auth::id());
                 })->with(['approvalRequest.currentStep', 'assignments.asset.hardware']);
             })
             ->columns([
@@ -89,14 +89,14 @@ class HandoverResource extends Resource
                 Tables\Columns\TextColumn::make('type')
                     ->label(__('Type'))
                     ->badge()
-                    ->color(fn (string $state): string => match ($state) {
+                    ->color(fn(string $state): string => match ($state) {
                         'Outbound' => 'success',
                         'Inbound' => 'danger',
                         default => 'primary',
                     }),
 
                 Tables\Columns\TextColumn::make('admin.name')
-                    ->label(__('Created by (Admin)'))                                   
+                    ->label(__('Created by (Admin)'))
                     ->searchable()
                     ->sortable()
                     ->placeholder(__('N/A'))
@@ -108,7 +108,7 @@ class HandoverResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
 
                 Tables\Columns\TextColumn::make('admin_signed_at')
-                    ->label(__('IT check'))                                                             
+                    ->label(__('IT check'))
                     ->dateTime()
                     ->sortable()
                     ->badge()
@@ -117,31 +117,32 @@ class HandoverResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
 
                 Tables\Columns\TextColumn::make('user_signed_at')
-                    ->label(__('I confirm'))                 
+                    ->label(__('I confirm'))
                     ->dateTime()
                     ->sortable()
                     ->badge()
-                    ->color(fn ($state) => $state ? 'success' : 'warning')
+                    ->color(fn($state) => $state ? 'success' : 'warning')
                     ->placeholder(__('Not signed yet')),
 
                 Tables\Columns\TextColumn::make('approvalRequest.currentStep.name')
                     ->label(__('Approval Status'))
                     ->getStateUsing(function (Handover $record): string {
                         $request = $record->approvalRequest;
-                        if (!$request) return __('No Workflow');
-                        
+                        if (!$request)
+                            return __('No Workflow');
+
                         if ($request->status === 'approved') {
                             return __('Completed');
                         }
-                        
+
                         if ($request->status === 'rejected') {
                             return __('Rejected');
                         }
-                        
+
                         return __($request->currentStep?->name ?? __('Unknown'));
                     })
                     ->badge()
-                    ->color(fn($state) => match($state) {
+                    ->color(fn($state) => match ($state) {
                         __('Completed') => 'success',
                         __('Rejected') => 'danger',
                         __('No Workflow') => 'gray',
@@ -149,7 +150,8 @@ class HandoverResource extends Resource
                     })
                     ->description(function (Handover $record): ?string {
                         $request = $record->approvalRequest;
-                        if (!$request || $request->status !== 'pending') return null;
+                        if (!$request || $request->status !== 'pending')
+                            return null;
                         return __('Waiting for signature');
                     }),
             ])
@@ -158,7 +160,7 @@ class HandoverResource extends Resource
             ])
             ->actions([
                 Tables\Actions\Action::make('export_excel')
-                    ->label(__('Export Excel'))              
+                    ->label(__('Export Excel'))
                     ->icon('heroicon-o-document-arrow-down')
                     ->color('info')
                     ->action(function (Handover $record) {
@@ -176,14 +178,14 @@ class HandoverResource extends Resource
 
                         return response()->download($result)->deleteFileAfterSend(true);
                     }),
-                
+
                 Tables\Actions\Action::make('export_pdf')
                     ->label(__('Export PDF (Official)'))
                     ->icon('heroicon-o-document-check')
                     ->color('success')
-                    ->url(fn (Handover $record) => route('handovers.preview', $record))
+                    ->url(fn(Handover $record) => route('handovers.preview', $record))
                     ->openUrlInNewTab(),
-                
+
                 // NÃºt KÃ½ nháº­n cho NhÃ¢n viÃªn
                 Tables\Actions\Action::make('sign')
                     ->label(__('I confirm & Sign'))
@@ -195,7 +197,7 @@ class HandoverResource extends Resource
                     ->form(function () {
                         $user = auth()->user();
                         $schema = [];
-                        
+
                         $schema[] = \Filament\Forms\Components\Radio::make('signature_source')
                             ->label(__('Choose signature method'))
                             ->options(array_filter([
@@ -209,17 +211,17 @@ class HandoverResource extends Resource
                         $schema[] = \App\Forms\Components\SignaturePad::make('drawn_signature')
                             ->label(__('Your Signature'))
                             ->required()
-                            ->hidden(fn ($get) => $get('signature_source') !== 'draw');
+                            ->hidden(fn($get) => $get('signature_source') !== 'draw');
 
                         $schema[] = \Filament\Forms\Components\FileUpload::make('uploaded_signature')
                             ->label(__('Upload Signature Image'))
                             ->image()
                             ->required()
-                            ->hidden(fn ($get) => $get('signature_source') !== 'upload');
+                            ->hidden(fn($get) => $get('signature_source') !== 'upload');
 
                         $schema[] = \Filament\Forms\Components\Toggle::make('save_as_default')
                             ->label(__('Save as default signature'))
-                            ->hidden(fn ($get) => $get('signature_source') === 'saved');
+                            ->hidden(fn($get) => $get('signature_source') === 'saved');
 
                         return $schema;
                     })
@@ -252,14 +254,14 @@ class HandoverResource extends Resource
                         if ($isTransferor) {
                             $record->update([
                                 'admin_signature' => $signature,
-                                    'admin_signature_path' => $signature,
+                                'admin_signature_path' => $signature,
                                 'admin_signed_at' => now(), // Transferor signature is printed in the Admin/Transferor slot on PDF
                                 'transferor_name_snapshot' => $user->name,
                             ]);
                         } else {
                             $record->update([
                                 'user_signature' => $signature,
-                                    'user_signature_path' => $signature,
+                                'user_signature_path' => $signature,
                                 'user_signed_at' => now(),
                                 'recipient_name_snapshot' => $user->name,
                             ]);
@@ -273,7 +275,7 @@ class HandoverResource extends Resource
                             ->body(__('Your digital signature has been recorded successfully.'))
                             ->send();
                     })
-                    ->visible(fn (Handover $record) => app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user())),
+                    ->visible(fn(Handover $record) => app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user())),
 
                 // ─── Decline / Reject action ────────────────────────────────────
                 Tables\Actions\Action::make('decline')
@@ -292,7 +294,7 @@ class HandoverResource extends Resource
                             ->required()
                             ->rows(3),
                     ])
-                    ->visible(fn (Handover $record) => app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user()))
+                    ->visible(fn(Handover $record) => app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user()))
                     ->action(function (Handover $record, array $data) {
                         $success = app(\App\Services\ApprovalService::class)->reject(
                             $record,
@@ -325,7 +327,7 @@ class HandoverResource extends Resource
     {
         $user = auth()->user();
 
-        if (! $user) {
+        if (!$user) {
             return $query->whereRaw('1 = 0');
         }
 
@@ -375,7 +377,7 @@ class HandoverResource extends Resource
     {
         $user = auth()->user();
 
-        if (! $user) {
+        if (!$user) {
             return $query;
         }
 

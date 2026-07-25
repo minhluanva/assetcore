@@ -17,6 +17,23 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
     public function collection()
     {
         try {
+            $activeStatusId = \App\Models\AssignmentStatus::findByEnglishName('Active')?->id;
+            $activeCond = $activeStatusId
+                ? "(assignment_status = {$activeStatusId} OR end_date IS NULL)"
+                : "end_date IS NULL";
+
+            $subQuery = \Illuminate\Support\Facades\DB::table('assignments')
+                ->selectRaw("
+                    SUBSTRING_INDEX(
+                        GROUP_CONCAT(
+                            id ORDER BY 
+                                (CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN 1 ELSE 0 END) DESC, 
+                                id DESC
+                        ), ',', 1
+                    ) as id
+                ")
+                ->groupBy('asset_id');
+
             return Assignment::with([
                 'user',
                 'asset.model.brand',
@@ -25,7 +42,9 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                 'asset.peripherals',
                 'asset.assetStatus',
                 'status'
-            ])->get();
+            ])
+            ->whereIn('id', $subQuery)
+            ->get();
         } catch (\Exception $e) {
             Log::error('Error in AssignmentReportExport collection: ' . $e->getMessage());
             return collect([]);

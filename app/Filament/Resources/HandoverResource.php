@@ -88,7 +88,7 @@ class HandoverResource extends Resource
                     ->placeholder(__('N/A')),
                 Tables\Columns\TextColumn::make('condition_notes')
                     ->label(__('Notes'))
-                     ->toggleable(isToggledHiddenByDefault: true)
+                    ->toggleable(isToggledHiddenByDefault: true)
                     ->limit(20),
 
                 Tables\Columns\TextColumn::make('user_signed_at')
@@ -103,11 +103,11 @@ class HandoverResource extends Resource
 
                 Tables\Columns\TextColumn::make('accounting_status')
                     ->label(__('KT Status'))
-                     ->toggleable(isToggledHiddenByDefault: true)
-                    ->getStateUsing(fn (Handover $record): string => static::accountingStatusLabel($record))
+                    ->toggleable(isToggledHiddenByDefault: true)
+                    ->getStateUsing(fn(Handover $record): string => static::accountingStatusLabel($record))
                     ->badge()
-                    ->color(fn (Handover $record): string => static::accountingStatusColor($record))
-                    ->description(fn (Handover $record): ?string => static::accountingStatusDescription($record)),
+                    ->color(fn(Handover $record): string => static::accountingStatusColor($record))
+                    ->description(fn(Handover $record): ?string => static::accountingStatusDescription($record)),
 
                 Tables\Columns\TextColumn::make('approvalRequest.currentStep.name')
                     ->label(__('Approval Status'))
@@ -308,7 +308,8 @@ class HandoverResource extends Resource
                         ->modalWidth('xl')
                         ->closeModalByClickingAway(false)
                         ->closeModalByEscaping(false)
-                        ->visible(fn($record) => 
+                        ->visible(
+                            fn($record) =>
                             (app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user(), 'transferor_sign') && is_null($record->admin_signature)) ||
                             (app(\App\Services\ApprovalService::class)->isUserTurn($record, auth()->user(), 'recipient_sign') && is_null($record->user_signature))
                         )
@@ -439,7 +440,7 @@ class HandoverResource extends Resource
                         ->modalHeading(__('Accounting delivery history'))
                         ->modalSubmitAction(false)
                         ->modalCancelActionLabel(__('Close'))
-                        ->modalContent(fn (Handover $record) => new \Illuminate\Support\HtmlString(static::accountingHistoryHtml($record))),
+                        ->modalContent(fn(Handover $record) => new \Illuminate\Support\HtmlString(static::accountingHistoryHtml($record))),
                     Tables\Actions\Action::make('export')
                         ->label(__('Export Excel'))
                         ->icon('heroicon-o-document-arrow-down')
@@ -479,8 +480,9 @@ class HandoverResource extends Resource
                         ->label(__('Send to Accounting'))
                         ->icon('heroicon-o-envelope')
                         ->color('warning')
-                        ->disabled(fn (?\Illuminate\Support\Collection $records = null) => 
-                            $records ? $records->contains(fn ($record) => !$record->isFullySigned()) : false
+                        ->disabled(
+                            fn(?\Illuminate\Support\Collection $records = null) =>
+                            $records ? $records->contains(fn($record) => !$record->isFullySigned()) : false
                         )
                         ->form(function () {
                             $settings = \App\Models\MailSetting::where('is_active', true)->first();
@@ -507,7 +509,7 @@ class HandoverResource extends Resource
                             ];
                         })
                         ->action(function (\Illuminate\Support\Collection $records, array $data) {
-                            $notReady = $records->filter(fn (Handover $handover) => ! $handover->isFullySigned());
+                            $notReady = $records->filter(fn(Handover $handover) => !$handover->isFullySigned());
 
                             if ($notReady->isNotEmpty()) {
                                 \Filament\Notifications\Notification::make()
@@ -552,7 +554,7 @@ class HandoverResource extends Resource
     {
         $user = auth()->user();
 
-        if (! $user) {
+        if (!$user) {
             return $query->whereRaw('1 = 0');
         }
 
@@ -566,7 +568,7 @@ class HandoverResource extends Resource
                     $stepQuery->where(function (Builder $stepConditions) use ($user, $roleNames, $isAdmin) {
                         $stepConditions
                             ->where('user_id', $user->id)
-                            ->when(! empty($roleNames), fn (Builder $q) => $q->orWhereIn('role', $roleNames))
+                            ->when(!empty($roleNames), fn(Builder $q) => $q->orWhereIn('role', $roleNames))
                             ->orWhere(function (Builder $dynamicQuery) use ($user, $isAdmin) {
                                 $dynamicQuery
                                     ->whereNotNull('dynamic_role')
@@ -618,7 +620,7 @@ class HandoverResource extends Resource
     {
         $user = auth()->user();
 
-        if (! $user) {
+        if (!$user) {
             return $query;
         }
 
@@ -650,25 +652,25 @@ class HandoverResource extends Resource
             ->whereNotNull('admin_signed_at')
             ->whereNotNull('manager_signed_at')
             ->whereNotNull('internal_control_signed_at')
-            ->whereDoesntHave('accountingLogs', fn (Builder $logQuery) => $logQuery->where('status', 'sent'))
-            ->whereDoesntHave('latestAccountingLog', fn (Builder $logQuery) => $logQuery->where('status', 'failed'));
+            ->whereDoesntHave('accountingLogs', fn(Builder $logQuery) => $logQuery->where('status', 'sent'))
+            ->whereDoesntHave('latestAccountingLog', fn(Builder $logQuery) => $logQuery->where('status', 'failed'));
     }
 
     public static function scopeAccountingSent(Builder $query): Builder
     {
-        return $query->whereHas('accountingLogs', fn (Builder $logQuery) => $logQuery->where('status', 'sent'));
+        return $query->whereHas('accountingLogs', fn(Builder $logQuery) => $logQuery->where('status', 'sent'));
     }
 
     public static function scopeAccountingFailed(Builder $query): Builder
     {
-        return $query->whereHas('latestAccountingLog', fn (Builder $logQuery) => $logQuery->where('status', 'failed'));
+        return $query->whereHas('latestAccountingLog', fn(Builder $logQuery) => $logQuery->where('status', 'failed'));
     }
 
     protected static function accountingStatusLabel(Handover $record): string
     {
         $latestLog = $record->latestAccountingLog;
 
-        if (! $latestLog) {
+        if (!$latestLog) {
             return __('Not sent');
         }
 
@@ -679,7 +681,7 @@ class HandoverResource extends Resource
     {
         $latestLog = $record->latestAccountingLog;
 
-        if (! $latestLog) {
+        if (!$latestLog) {
             return 'gray';
         }
 
@@ -690,7 +692,7 @@ class HandoverResource extends Resource
     {
         $latestLog = $record->latestAccountingLog;
 
-        if (! $latestLog) {
+        if (!$latestLog) {
             return $record->isFullySigned() ? __('Ready to send') : __('Waiting for signatures');
         }
 
@@ -724,7 +726,8 @@ class HandoverResource extends Resource
                 . $error
                 . '</div>';
         })->implode('');
-    }    public static function getRelations(): array
+    }
+    public static function getRelations(): array
     {
         return [
             //
