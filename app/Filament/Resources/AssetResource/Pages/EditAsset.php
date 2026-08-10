@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Hardware;
 use App\Models\HardwareSoftware;
 use App\Models\Software;
+use Filament\Forms;
 use Filament\Forms\Form;
 
 class EditAsset extends EditRecord
@@ -20,6 +21,211 @@ class EditAsset extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            Actions\Action::make('upgrade_asset')
+                ->label(__('Upgrade Asset'))
+                ->icon('heroicon-o-arrow-up-circle')
+                ->color('primary')
+                ->visible(fn() => $this->record->asset_type === 'hardware')
+                ->form(function () {
+                    $hardware = $this->record->hardware;
+
+                    $formatSpecValue = function ($comp, $val) {
+                        if ($val === null || $val === '') return null;
+                        $val = trim($val);
+                        if (!is_numeric($val)) return $val;
+                        $num = (float)$val;
+                        if ($comp === 'ram') return "{$val}GB";
+                        if ($comp === 'storage_type' || $comp === 'storage_capacity') {
+                            if ($num >= 1000) {
+                                $tb = round($num / 1000, 2);
+                                $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                return "{$tbStr}TB";
+                            }
+                            if ($num < 32) {
+                                $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                return "{$numStr}TB";
+                            }
+                            $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                            return "{$numStr}GB";
+                        }
+                        return $val;
+                    };
+
+                    return [
+                        Forms\Components\Textarea::make('issue_description')
+                            ->label(__('Upgrade Notes / Reason'))
+                            ->placeholder(__('Enter notes about this upgrade (e.g. Replaced 8GB RAM with 16GB)...'))
+                            ->rows(2)
+                            ->required(),
+
+                        Forms\Components\Repeater::make('upgrade_details')
+                            ->label(__('Components to Upgrade'))
+                            ->schema([
+                                Forms\Components\Select::make('component')
+                                    ->label(__('Component'))
+                                    ->options(\App\Models\TicketUpgradeDetail::componentOptions())
+                                    ->required()
+                                    ->reactive()
+                                    ->afterStateUpdated(function ($state, Forms\Set $set) use ($hardware, $formatSpecValue) {
+                                        if ($hardware && $state) {
+                                            $raw = (string) ($hardware->{$state} ?? '');
+                                            $set('current_value', $formatSpecValue($state, $raw) ?? '');
+                                        }
+                                    }),
+
+                                Forms\Components\TextInput::make('current_value')
+                                    ->label(__('Current Spec'))
+                                    ->default(function (Forms\Get $get) use ($hardware, $formatSpecValue) {
+                                        $comp = $get('component');
+                                        $raw = (string) ($hardware?->{$comp} ?? '');
+                                        return $formatSpecValue($comp, $raw) ?? '';
+                                    })
+                                    ->readOnly(),
+
+                                Forms\Components\TextInput::make('new_value')
+                                    ->label(__('New Spec (After Upgrade)'))
+                                    ->required()
+                                    ->placeholder(__('e.g. 16GB, 512GB, 1TB...'))
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) use ($formatSpecValue) {
+                                        if ($state === null || $state === '') return;
+                                        $comp = $get('component');
+                                        $formatted = $formatSpecValue($comp, $state);
+                                        if ($formatted) {
+                                            $set('new_value', $formatted);
+                                        }
+                                    }),
+                            ])
+                            ->columns(3)
+                            ->defaultItems(1)
+                            ->required(),
+
+                        Forms\Components\Toggle::make('send_notification')
+                            ->label(__('Send Confirmation Email to Assigned User?'))
+                            ->default(true)
+                            ->helperText(__('Ask for confirmation: If enabled, an email notification will be sent to the user currently holding this device notifying them of the upgrade.')),
+                    ];
+                })
+                ->action(function (array $data) {
+                    $hardware = $this->record->hardware;
+                    $assignedUser = $this->record->currentAssignment?->user;
+                    $userId = $assignedUser?->id ?? auth()->id();
+
+                    $formatSpecValue = function ($comp, $val) {
+                        if ($val === null || $val === '') return null;
+                        $val = trim($val);
+                        if (!is_numeric($val)) return $val;
+                        $num = (float)$val;
+                        if ($comp === 'ram') return "{$val}GB";
+                        if ($comp === 'storage_type' || $comp === 'storage_capacity') {
+                            if ($num >= 1000) {
+                                $tb = round($num / 1000, 2);
+                                $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                return "{$tbStr}TB";
+                            }
+                            if ($num < 32) {
+                                $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                return "{$numStr}TB";
+                            }
+                            $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                            return "{$numStr}GB";
+                        }
+                        return $val;
+                    };
+
+                    // 1. Create Resolved ticket record for audit log history
+                    $ticket = \App\Models\SupportTicket::create([
+                        'type' => 'upgrade',
+                        'user_id' => $userId,
+                        'asset_id' => $this->record->id,
+                        'assigned_to' => auth()->id(),
+                        'priority' => 'Medium',
+                        'status' => 'Resolved',
+                        'resolved_at' => now(),
+                        'issue_description' => $data['issue_description'],
+                        'resolution_notes' => __('Directly upgraded via Edit form.'),
+                        'mail_sent' => false,
+                    ]);
+
+                    // 2. Process details & update hardware specs immediately
+                    $componentToColumn = [
+                        'cpu' => 'cpu',
+                        'ram' => 'ram',
+                        'storage_type' => 'storage_type',
+                        'storage_capacity' => 'storage_capacity',
+                        'gpu' => 'gpu',
+                        'os' => 'os',
+                    ];
+
+                    $upgradedList = [];
+
+                    foreach ($data['upgrade_details'] as $detail) {
+                        $comp = $detail['component'];
+                        $currentVal = $detail['current_value'] ?? null;
+                        $newVal = $formatSpecValue($comp, $detail['new_value']) ?? trim($detail['new_value']);
+
+                        $ticket->upgradeDetails()->create([
+                            'component' => $comp,
+                            'current_value' => $currentVal,
+                            'requested_value' => $newVal,
+                            'approved_value' => $newVal,
+                        ]);
+
+                        $upgradedList[] = strtoupper($comp) . ": {$newVal}";
+
+                        $ticket->upgradeDetails()->create([
+                            'component' => $comp,
+                            'current_value' => $currentVal,
+                            'requested_value' => $newVal,
+                            'approved_value' => $newVal,
+                        ]);
+
+                        $upgradedList[] = strtoupper($comp) . ": {$newVal}";
+
+                        if ($hardware) {
+                            $column = $componentToColumn[$comp] ?? null;
+                            if ($column && in_array($column, $hardware->getFillable())) {
+                                $hardware->{$column} = $newVal;
+                            }
+
+                            if (!empty($currentVal) && !empty($hardware->specifications)) {
+                                $hardware->specifications = str_ireplace($currentVal, $newVal, $hardware->specifications);
+                            }
+                        }
+                    }
+
+                    if ($hardware) {
+                        $hardware->save();
+                    }
+
+                    // 3. Send confirmation email if toggle is enabled
+                    if (!empty($data['send_notification']) && $assignedUser && $assignedUser->email) {
+                        try {
+                            $assignedUser->notify(new \App\Notifications\FlexibleNotification([
+                                'via' => ['mail'],
+                                'title' => __('Asset Hardware Upgraded'),
+                                'message' => __('Your assigned device (:code - :name) has been upgraded with new hardware specs: :specs.', [
+                                    'code' => $this->record->Asset_Code ?? 'N/A',
+                                    'name' => $this->record->asset ?? 'Device',
+                                    'specs' => implode(', ', $upgradedList),
+                                ]),
+                                'actionLabel' => __('View Details'),
+                                'actionUrl' => url('/user/support-tickets'),
+                                'type' => 'info',
+                            ]));
+                            $ticket->update(['mail_sent' => true]);
+                        } catch (\Throwable $e) {
+                            \Illuminate\Support\Facades\Log::error("Failed sending upgrade confirmation email to user {$assignedUser->id}: " . $e->getMessage());
+                        }
+                    }
+
+                    \Filament\Notifications\Notification::make()
+                        ->title(__('Asset Upgraded Successfully'))
+                        ->body(__('New hardware specs applied and history logged in Ticket #:id.', ['id' => $ticket->id]))
+                        ->success()
+                        ->send();
+                }),
+
             Actions\DeleteAction::make(),
         ];
     }
@@ -80,9 +286,20 @@ class EditAsset extends EditRecord
             $data['hardware_type'] = $hardware->hardware_type;
             $data['IS_Code'] = $hardware->IS_Code;
             $data['specifications'] = $hardware->specifications;
+            $data['cpu'] = $hardware->cpu;
+            $data['ram'] = $hardware->ram;
+            $data['storage_type'] = $hardware->storage_type;
+            $data['storage_capacity'] = $hardware->storage_capacity;
+            $data['gpu'] = $hardware->gpu;
+            $data['os'] = $hardware->os;
             $data['accessories'] = $hardware->accessories;
             $data['mac_address'] = $hardware->mac_address;
             $data['warranty_expiration'] = $this->record->lifecycle?->retirement_date ?? null;
+            $data['antivirus_list'] = $hardware->installedSoftwareRecords()
+                ->pluck('software_name')
+                ->filter()
+                ->values()
+                ->toArray();
         }
 
         return $data;
@@ -242,7 +459,7 @@ class EditAsset extends EditRecord
                     ->update(['end_date' => now(), 'assignment_status' => 2]); // 2 là Inactive/Returned
             }
 
-            if (! $isManualOverride) {
+            if (!$isManualOverride) {
                 AssetStatusResolver::sync($record->fresh());
             }
 
@@ -260,21 +477,29 @@ class EditAsset extends EditRecord
                 'IS_Code' => $data['IS_Code'] ?? ($hardware->IS_Code ?? null),
                 'Asset_Code' => $data['Asset_Code'] ?? ($hardware->Asset_Code ?? null),
                 'specifications' => $data['specifications'] ?? ($hardware->specifications ?? null),
+                'cpu' => $data['cpu'] ?? ($hardware->cpu ?? null),
+                'ram' => $data['ram'] ?? ($hardware->ram ?? null),
+                'storage_type' => $data['storage_type'] ?? ($hardware->storage_type ?? null),
+                'storage_capacity' => $data['storage_capacity'] ?? ($hardware->storage_capacity ?? null),
+                'gpu' => $data['gpu'] ?? ($hardware->gpu ?? null),
+                'os' => $data['os'] ?? ($hardware->os ?? null),
                 'remarks' => $data['remarks'] ?? ($hardware->remarks ?? null),
                 'warranty_expiration' => $data['retirement_date'] ?? ($hardware->warranty_expiration ?? null),
             ]
         );
 
-        // Update software relationships if provided
-        if (!empty($data['software'])) {
-            $softwareRecords = Software::whereIn('asset_id', $data['software'])->pluck('asset_id');
+        // Update antivirus software relationships if provided
+        if (array_key_exists('antivirus_list', $data)) {
+            HardwareSoftware::where('hardware_asset_id', $record->id)->delete();
 
-            if ($softwareRecords->isNotEmpty()) {
-                foreach ($softwareRecords as $softwareAssetId) {
-                    HardwareSoftware::create([
-                        'hardware_asset_id' => $record->id,
-                        'software_asset_id' => $softwareAssetId
-                    ]);
+            if (!empty($data['antivirus_list'])) {
+                foreach ((array) $data['antivirus_list'] as $name) {
+                    if (!empty($name)) {
+                        HardwareSoftware::create([
+                            'hardware_asset_id' => $record->id,
+                            'software_name' => trim($name),
+                        ]);
+                    }
                 }
             }
         }

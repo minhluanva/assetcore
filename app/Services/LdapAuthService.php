@@ -114,6 +114,8 @@ class LdapAuthService
             'BAT' => 'Armcuff',
             'MIC' => 'MIC',
             'HOF' => 'Office',
+            'WHS' => 'Warehouse',
+            'SAM' => 'Sale'
         ];
         $departmentMapped = $departmentMapping[$description] ?? $description;
 

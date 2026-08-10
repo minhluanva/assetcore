@@ -23,15 +23,21 @@ class AdminOverviewWidget extends BaseWidget
 
     protected function getStats(): array
     {
-        $data = Cache::remember('admin_overview_stats_data', 300, function () {
+        $data = Cache::remember('admin_overview_stats_data', 600, function () {
+            // Use raw query for inStockCount to avoid slow correlated subquery
+            $inStockCount = (int) \Illuminate\Support\Facades\DB::selectOne("
+                SELECT COUNT(*) as cnt
+                FROM assets a
+                LEFT JOIN assignments asg
+                    ON asg.asset_id = a.id AND asg.end_date IS NULL
+                WHERE a.asset_status = 1
+                  AND asg.id IS NULL
+            ")->cnt;
+
             return [
                 'pendingRequestsCount' => SupplyRequest::where('status', 'pending')->count(),
                 'eolCount' => \App\Models\Lifecycle::where('retirement_date', '<=', now())->count(),
-                'inStockCount' => Asset::where('asset_status', 1) // 1 = Active
-                    ->whereDoesntHave('assignments', function ($query) {
-                        $query->whereNull('end_date');
-                    })
-                    ->count(),
+                'inStockCount' => $inStockCount,
                 'notSentToAccountingCount' => \App\Models\Handover::fullySigned()->whereDoesntHave('accountingLogs')->count(),
             ];
         });

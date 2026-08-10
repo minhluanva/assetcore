@@ -24,42 +24,16 @@ class AssignmentsRelationManager extends RelationManager
                     ->placeholder(__('Search by Mã NV, name or department'))
                     ->searchable()
                     ->getSearchResultsUsing(function (string $search) {
-                        return User::query()
-                            ->where(function ($query) use ($search) {
-                                $searchTerms = explode(' ', trim($search));
-    
-                                foreach ($searchTerms as $term) {
-                                    $term = trim($term);
-                                    if (empty($term)) continue;
-    
-                                    $query->where(function ($query) use ($term) {
-                                        $query->where('manv', 'like', "%{$term}%")
-                                            ->orWhere('name', 'like', "%{$term}%")
-                                            ->orWhere('department', 'like', "%{$term}%");
-                                    });
-                                }
-                            })
-                            ->limit(50)
+                        return User::searchByTerm($search)
                             ->get()
                             ->mapWithKeys(function ($user) {
-                                $label = "{$user->manv} - {$user->name}";
-                                if ($user->department) {
-                                    $label .= " ({$user->department})";
-                                }
-                                return [$user->manv => $label];
+                                return [$user->manv => User::toSelectOption($user)];
                             })
                             ->toArray();
                     })
                     ->getOptionLabelUsing(function ($value) {
                         $user = User::where('manv', $value)->first();
-                        if ($user) {
-                            $label = "{$user->manv} - {$user->name}";
-                            if ($user->department) {
-                                $label .= " ({$user->department})";
-                            }
-                            return $label;
-                        }
-                        return null;
+                        return $user ? User::toSelectOption($user) : null;
                     })
                     ->required(),
                 Forms\Components\Select::make('assignment_status')

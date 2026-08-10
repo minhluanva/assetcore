@@ -30,13 +30,15 @@ class AppPanelProvider extends PanelProvider
         return $panel
             ->default()
             ->id('app')
-            ->path('app')
+            ->path('user')
             ->spa()
             ->font('system-ui', provider: LocalFontProvider::class)
             ->favicon(asset('favicon.png'))
             ->brandName('AssetCore')
             ->login(CustomLogin::class)
             // ->registration(Register::class)
+            ->sidebarWidth('17rem')
+            ->sidebarCollapsibleOnDesktop()
             ->colors([
                 'primary' => Color::Blue,
                 'secondary' => Color::Stone,
@@ -109,12 +111,12 @@ class AppPanelProvider extends PanelProvider
             ])
             ->databaseNotificationsPolling('300s')
             ->renderHook(
-                'panels::head.done',
-                fn(): string => '
+                \Filament\View\PanelsRenderHook::HEAD_END,
+                fn() => new \Illuminate\Support\HtmlString('
                     <link rel="manifest" href="' . asset('manifest.json') . '">
                     <meta name="theme-color" content="#2563eb">
                     <link rel="apple-touch-icon" href="' . asset('icons/icon-192x192.png') . '">
-                ',
+                ' . view('filament.components.compact-theme-styles')->render()),
             )
             ->renderHook(
                 'panels::user-menu.before',

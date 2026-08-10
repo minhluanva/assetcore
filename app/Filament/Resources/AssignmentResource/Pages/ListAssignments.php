@@ -87,6 +87,70 @@ class ListAssignments extends ListRecords
         return $records;
     }
 
+    public function exportReport(?array $selectedKeys = null)
+    {
+        $records = new EloquentCollection();
+
+        if ($selectedKeys === null) {
+            $selectedKeys = $this->selectedTableRecords;
+        }
+
+        if (!empty($selectedKeys)) {
+            $realIds = [];
+            $virtualAssetIds = [];
+
+            foreach ($selectedKeys as $key) {
+                if (str_starts_with((string) $key, 'asset_')) {
+                    $virtualAssetIds[] = str_replace('asset_', '', $key);
+                } else {
+                    $realIds[] = $key;
+                }
+            }
+
+            if (!empty($realIds)) {
+                $realRecords = \App\Models\Assignment::with([
+                    'user',
+                    'status',
+                    'asset.model.brand',
+                    'asset.hardware.hardwareType',
+                    'asset.assetStatus.color',
+                    'asset.lifecycle'
+                ])
+                ->whereIn('id', $realIds)
+                ->get();
+
+                $records = $records->merge($realRecords);
+            }
+
+            if (!empty($virtualAssetIds)) {
+                $assets = \App\Models\Asset::with([
+                    'model.brand',
+                    'hardware.hardwareType',
+                    'assetStatus.color',
+                    'lifecycle'
+                ])
+                ->whereIn('id', $virtualAssetIds)
+                ->get();
+
+                foreach ($assets as $asset) {
+                    $assignment = new \App\Models\Assignment();
+                    $assignment->asset_id = $asset->id;
+                    $assignment->setRelation('asset', $asset);
+                    $records->push($assignment);
+                }
+            }
+        }
+
+        if ($records->isEmpty()) {
+            $records = $this->getFilteredTableQuery()->get();
+        }
+
+        return \Maatwebsite\Excel\Facades\Excel::download(
+            new \App\Exports\AssignmentReportExport($records),
+            'asset_assignment_report_' . date('Y-m-d_H-i-s') . '.xlsx'
+        );
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -99,12 +163,24 @@ class ListAssignments extends ListRecords
             Actions\Action::make('export_report')
                 ->label(__('Export Assignments'))
                 ->icon('heroicon-o-document-arrow-down')
-                ->color('success')
-                ->url(route('export.assignment-report'))
-                ->openUrlInNewTab()
+                ->color('info')
                 ->extraAttributes([
-                    'class' => 'bg-green-600 hover:bg-green-700'
-                ]),
+                    'x-on:click.prevent' => '
+                        let keys = [];
+                        const tableEl = document.querySelector("[x-data*=\"table\"]");
+                        if (tableEl && window.Alpine) {
+                            const tableData = window.Alpine.$data(tableEl);
+                            if (tableData && Array.isArray(tableData.selectedRecords)) {
+                                keys = tableData.selectedRecords;
+                            }
+                        }
+                        $wire.mountAction("export_report", { selectedKeys: keys });
+                    ',
+                ])
+                ->action(function (array $arguments) {
+                    $selectedKeys = $arguments['selectedKeys'] ?? null;
+                    return $this->exportReport($selectedKeys);
+                }),
             Actions\Action::make('export_disposal')
                 ->label(__('Export Disposal Report'))
                 ->icon('heroicon-o-document-text')

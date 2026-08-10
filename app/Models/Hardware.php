@@ -11,7 +11,7 @@ class Hardware extends Model
 
     protected $primaryKey = 'asset_id'; // Specify the primary key if it's not the default 'id'
 
-    protected $fillable = ['asset_id', 'hardware_type', 'IS_Code', 'Asset_Code', 'specifications', 'manufacturer', 'warranty_expiration', 'mac_address', 'accessories', 'remarks'];
+    protected $fillable = ['asset_id', 'hardware_type', 'IS_Code', 'Asset_Code', 'specifications', 'cpu', 'ram', 'storage_type', 'storage_capacity', 'gpu', 'os', 'manufacturer', 'warranty_expiration', 'mac_address', 'accessories', 'remarks'];
 
     public function asset()
     {
@@ -26,6 +26,11 @@ class Hardware extends Model
             'hardware_asset_id',
             'software_asset_id'
         );
+    }
+
+    public function installedSoftwareRecords()
+    {
+        return $this->hasMany(HardwareSoftware::class, 'hardware_asset_id', 'asset_id');
     }
 
     public function hardwareType()

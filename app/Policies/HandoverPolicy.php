@@ -23,12 +23,7 @@ class HandoverPolicy
      */
     public function view(User $user, Handover $handover): bool
     {
-        return $user->can('view_handover')
-            || $handover->user_id === $user->id
-            || $handover->admin_id === $user->id
-            || $handover->transferor_id === $user->id
-            || $handover->manager_id === $user->id
-            || $handover->internal_control_id === $user->id;
+        return $user->can('view_handover');
     }
 
     /**
@@ -111,4 +106,3 @@ class HandoverPolicy
         return $user->can('reorder_handover');
     }
 }
-

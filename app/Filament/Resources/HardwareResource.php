@@ -14,6 +14,8 @@ class HardwareResource extends Resource
 {
     protected static ?string $model = Hardware::class;
 
+    protected static bool $shouldRegisterNavigation = false; //ẩn Hardware
+
     protected static ?string $navigationIcon = 'heroicon-o-server-stack';
 
     public static function getModelLabel(): string

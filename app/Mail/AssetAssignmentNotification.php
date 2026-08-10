@@ -15,6 +15,10 @@ class AssetAssignmentNotification extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    public int $tries = 3;
+    public array $backoff = [30, 60, 120];
+    public int $timeout = 120;
+
     /**
      * Create a new message instance.
      */
@@ -22,7 +26,7 @@ class AssetAssignmentNotification extends Mailable implements ShouldQueue
         public Assignment $assignment,
         public ?string $appUrl = null,
     ) {
-        $this->appUrl = $appUrl ?? config('app.url') . '/app';
+        $this->appUrl = $appUrl ?? config('app.url') . '/user';
     }
 
     /**

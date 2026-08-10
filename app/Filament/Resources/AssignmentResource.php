@@ -16,6 +16,8 @@ class AssignmentResource extends Resource
 
     protected static ?string $navigationIcon = 'heroicon-o-document-duplicate';
 
+    protected static bool $shouldRegisterNavigation = false;
+
     public static function getModelLabel(): string
     {
         return __('Assignment');
@@ -31,16 +33,10 @@ class AssignmentResource extends Resource
         return __('Assignments');
     }
 
-    public static function getNavigationGroup(): ?string
-    {
-        return __('Manage Assets');
-    }
-
     public static function form(Form $form): Form
     {
         return AssignmentForm::make($form);
     }
-
 
     public static function table(Table $table): Table
     {

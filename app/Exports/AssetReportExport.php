@@ -65,6 +65,10 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
             'Asset Type',
             'Asset Name',
             'Specifications',
+            'RAM',
+            'Storage',
+            'Antivirus',
+            'OS',
             'Asset Status',
 
             // Assignment Information (single assignment per row)
@@ -96,10 +100,71 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
             // Get specifications & IS code based on type
             $isCode = 'N/A';
             $specifications = 'N/A';
-            
+            $ramStr = 'N/A';
+            $storageStr = 'N/A';
+            $installedSoftwareStr = 'N/A';
+            $osStr = 'N/A';
+
             if ($asset->hardware) {
                 $isCode = $asset->hardware->IS_Code ?? 'N/A';
                 $specifications = $asset->hardware->specifications ?? 'N/A';
+                $osStr = $asset->hardware->os ?? 'N/A';
+
+                if (!empty($asset->hardware->ram)) {
+                    $ramVal = trim($asset->hardware->ram);
+                    $ramStr = is_numeric($ramVal) ? "{$ramVal}GB" : $ramVal;
+                }
+
+                $ssd = $asset->hardware->storage_type;
+                $hdd = $asset->hardware->storage_capacity;
+
+                $formatUnit = function ($val) {
+                    if ($val === null || $val === '') return null;
+                    $val = trim($val);
+                    if (is_numeric($val)) {
+                        $num = (float)$val;
+                        if ($num >= 1000) {
+                            $tb = round($num / 1000, 2);
+                            $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                            return "{$tbStr}TB";
+                        }
+                        if ($num < 32) {
+                            $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                            return "{$numStr}TB";
+                        }
+                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                        return "{$numStr}GB";
+                    }
+                    return $val;
+                };
+
+                $storageParts = [];
+                if ($ssd) {
+                    $storageParts[] = "SSD: " . $formatUnit($ssd);
+                }
+                if ($hdd) {
+                    $storageParts[] = "HDD: " . $formatUnit($hdd);
+                }
+                if (!empty($storageParts)) {
+                    $storageStr = implode(' | ', $storageParts);
+                }
+
+                $softwareList = $asset->hardware->installedSoftwareRecords;
+                if ($softwareList && $softwareList->isNotEmpty()) {
+                    $softwareStr = $softwareList->map(function ($sw) {
+                        $name = $sw->software_name;
+                        if (!$name)
+                            return null;
+                        if ($sw->version) {
+                            $name .= " (" . $sw->version . ")";
+                        }
+                        return $name;
+                    })->filter()->implode(', ');
+
+                    if (!empty($softwareStr)) {
+                        $installedSoftwareStr = $softwareStr;
+                    }
+                }
             } elseif ($asset->software) {
                 $specifications = 'Version: ' . ($asset->software->version ?? 'N/A');
             } elseif ($asset->peripherals) {
@@ -117,6 +182,10 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
                 $asset->asset_type ?? 'N/A',
                 trim($assetName) ?: 'N/A',
                 $specifications,
+                $ramStr,
+                $storageStr,
+                $installedSoftwareStr,
+                $osStr,
                 $asset->assetStatus ? $asset->assetStatus->asset_status : 'N/A',
 
                 // Assignment Information
@@ -136,7 +205,7 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
 
     private function getEmptyRow()
     {
-        return array_fill(0, 13, 'N/A');
+        return array_fill(0, 17, 'N/A');
     }
 
     public function styles(Worksheet $sheet)

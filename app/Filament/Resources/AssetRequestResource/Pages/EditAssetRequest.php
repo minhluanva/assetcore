@@ -25,7 +25,7 @@ class EditAssetRequest extends EditRecord
                 'title' => __('Asset Request Status'),
                 'message' => __("Your request for :type has been updated to: :status", ['type' => $this->record->asset_type, 'status' => __($this->record->status)]),
                 'actionLabel' => __('View My Requests'),
-                'actionUrl' => url('/app/asset-requests'),
+                'actionUrl' => url('/user/asset-requests'),
                 'type' => $this->record->status === 'Approved' ? 'success' : ($this->record->status === 'Rejected' ? 'error' : 'info'),
             ];
 

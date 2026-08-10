@@ -17,11 +17,14 @@ use App\Filament\Resources\AssetResource\RelationManagers\HardwareRelationManage
 use App\Filament\Resources\AssetResource\RelationManagers\SoftwareRelationmanager;
 use App\Models\Lifecycle;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Forms;
 use Filament\Tables\Actions\ActionGroup;
 
 class AssetResource extends Resource
 {
     protected static ?string $model = Asset::class;
+
+    protected static bool $shouldRegisterNavigation = false;  //ẩn Asset
 
     protected static ?array $assetStatusOptions = null;
 
@@ -184,7 +187,7 @@ class AssetResource extends Resource
                 TextColumn::make('lifecycle_status')
                     ->label(__('Lifecycle Status'))
                     ->tooltip(__('Lifecycle Status is determined by the asset type and lifecycle dates'))
-                    ->getStateUsing(fn($record): string => $record->lifecycle?->getLifecycleStatus() ?? 'Unknown')
+                    ->getStateUsing(fn($record): string => $record->lifecycle_status_sql ?? ($record->lifecycle?->getLifecycleStatus() ?? 'Unknown'))
                     ->badge()
                     ->color(fn(string $state): string => match ($state) {
                         'Active' => 'success',
@@ -267,6 +270,85 @@ class AssetResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('create_maintenance_plan')
+                        ->label(__('Schedule Maintenance Plan'))
+                        ->icon('heroicon-o-wrench-screwdriver')
+                        ->color('warning')
+                        ->form([
+                            Forms\Components\DatePicker::make('scheduled_date')
+                                ->label(__('Scheduled Maintenance Date'))
+                                ->default(now()->addDays(7))
+                                ->required(),
+
+                            Forms\Components\Select::make('priority')
+                                ->label(__('Priority Level'))
+                                ->options([
+                                    'Low' => __('Low'),
+                                    'Medium' => __('Medium'),
+                                    'High' => __('High'),
+                                    'Critical' => __('Critical'),
+                                ])
+                                ->default('Medium')
+                                ->required(),
+
+                            Forms\Components\Textarea::make('issue_description')
+                                ->label(__('Maintenance Description / Notes'))
+                                ->default(__('Routine hardware maintenance, cleaning, and inspection.'))
+                                ->rows(3)
+                                ->required(),
+
+                            Forms\Components\Toggle::make('send_notification')
+                                ->label(__('Send Email Notification to Assigned Users?'))
+                                ->default(true)
+                                ->helperText(__('Ask for confirmation: If enabled, an email notification will be sent to the user currently assigned to each asset.')),
+                        ])
+                        ->action(function (\Illuminate\Support\Collection $records, array $data) {
+                            $createdCount = 0;
+
+                            foreach ($records as $asset) {
+                                $user = $asset->currentAssignment?->user;
+
+                                $ticket = \App\Models\SupportTicket::create([
+                                    'type' => 'maintenance',
+                                    'user_id' => $user?->id ?? auth()->id(),
+                                    'asset_id' => $asset->id,
+                                    'scheduled_date' => $data['scheduled_date'],
+                                    'issue_description' => $data['issue_description'],
+                                    'priority' => $data['priority'],
+                                    'status' => 'Open',
+                                    'mail_sent' => false,
+                                ]);
+
+                                if (! empty($data['send_notification']) && $user && $user->email) {
+                                    try {
+                                        $user->notify(new \App\Notifications\FlexibleNotification([
+                                            'via' => ['mail'],
+                                            'title' => __('Maintenance Plan Scheduled'),
+                                            'message' => __('Your assigned device (:code - :name) is scheduled for maintenance on :date.', [
+                                                'code' => $asset->Asset_Code ?? 'N/A',
+                                                'name' => $asset->asset ?? 'Device',
+                                                'date' => \Carbon\Carbon::parse($data['scheduled_date'])->format('d/m/Y'),
+                                            ]),
+                                            'actionLabel' => __('View Tickets'),
+                                            'actionUrl' => url('/user/support-tickets'),
+                                            'type' => 'info',
+                                        ]));
+                                        $ticket->update(['mail_sent' => true]);
+                                    } catch (\Throwable $e) {
+                                        Log::error("Failed sending maintenance email to user {$user->id}: " . $e->getMessage());
+                                    }
+                                }
+
+                                $createdCount++;
+                            }
+
+                            Notification::make()
+                                ->title(__('Maintenance Plan Created'))
+                                ->body(__('Successfully created maintenance tickets for :count assets.', ['count' => $createdCount]))
+                                ->success()
+                                ->send();
+                        }),
+
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])
@@ -277,12 +359,15 @@ class AssetResource extends Resource
                     ->leftJoin('hardware', 'assets.id', '=', 'hardware.asset_id')
                     ->leftJoin('software', 'assets.id', '=', 'software.asset_id')
                     ->leftJoin('peripherals', 'assets.id', '=', 'peripherals.asset_id')
+                    ->leftJoin('lifecycles', 'lifecycles.asset_id', '=', 'assets.id')
+                    ->leftJoin('license_types as _lt', '_lt.id', '=', 'software.license_type')
                     ->select(
                         'assets.*',
                         'hardware.specifications as hardware_specifications',
                         'software.version as software_version',
                         'peripherals.specifications as peripherals_specifications',
-                    );
+                    )
+                    ->addSelect(Lifecycle::getStatusSqlExpression('lifecycles', 'assets'));
             })
             ->deferLoading();
     }

@@ -17,3 +17,11 @@ Schedule::command('assetcore:check-lifecycle')
     ->name('check-asset-lifecycle')
     ->appendOutputTo(storage_path('logs/scheduler.log'))
     ->runInBackground();
+
+// Daily automated reminder for upcoming maintenance schedules
+Schedule::command('maintenance:send-reminders')
+    ->daily()
+    ->at('07:30')
+    ->name('send-maintenance-reminders')
+    ->appendOutputTo(storage_path('logs/scheduler.log'))
+    ->runInBackground();

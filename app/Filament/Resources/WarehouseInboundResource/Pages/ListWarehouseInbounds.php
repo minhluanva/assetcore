@@ -149,27 +149,10 @@ class ListWarehouseInbounds extends ListRecords
                         ->placeholder(__('Search by ID, name, or department'))
                         ->searchable()
                         ->getSearchResultsUsing(function (string $search) {
-                            return \App\Models\User::query()
-                                ->where(function ($query) use ($search) {
-                                    $searchTerms = explode(' ', trim($search));
-                                    foreach ($searchTerms as $term) {
-                                        $term = trim($term);
-                                        if (empty($term)) continue;
-                                        $query->where(function ($query) use ($term) {
-                                            $query->where('manv', 'like', "%{$term}%")
-                                                ->orWhere('name', 'like', "%{$term}%")
-                                                ->orWhere('department', 'like', "%{$term}%");
-                                        });
-                                    }
-                                })
-                                ->limit(50)
+                            return \App\Models\User::searchByTerm($search)
                                 ->get()
                                 ->mapWithKeys(function ($user) {
-                                    $label = "{$user->manv} - {$user->name}";
-                                    if ($user->department) {
-                                        $label .= " ({$user->department})";
-                                    }
-                                    return [$user->id => $label];
+                                    return [$user->id => \App\Models\User::toSelectOption($user)];
                                 })
                                 ->toArray();
                         })

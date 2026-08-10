@@ -95,7 +95,7 @@ class LifecycleResource extends Resource
                     ->tooltip(__('Lifecycle Status is determined by the asset type and lifecycle dates'))
                     ->label(__('Lifecycle Status'))
                     ->toggleable(isToggledHiddenByDefault: false)
-                    ->getStateUsing(fn(Lifecycle $record): string => $record->getLifecycleStatus())
+                    ->getStateUsing(fn(Lifecycle $record): string => $record->lifecycle_status_sql ?? $record->getLifecycleStatus())
                     ->badge()
                     ->color(fn(string $state): string => match ($state) {
                         'Active' => 'success',
@@ -168,7 +168,14 @@ class LifecycleResource extends Resource
             ->bulkActions([
                 DeleteBulkAction::make(),
             ])
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['asset.software.licenseType', 'asset.assetStatus.color', 'asset.model.brand']))
+            ->modifyQueryUsing(function (Builder $query) {
+                $query->with(['asset.software.licenseType', 'asset.assetStatus.color', 'asset.model.brand'])
+                    ->leftJoin('assets as _a', '_a.id', '=', 'lifecycles.asset_id')
+                    ->leftJoin('software as _sw', '_sw.asset_id', '=', '_a.id')
+                    ->leftJoin('license_types as _lt', '_lt.id', '=', '_sw.license_type')
+                    ->select('lifecycles.*')
+                    ->addSelect(Lifecycle::getStatusSqlExpression('lifecycles', '_a'));
+            })
             ->defaultSort('id', 'desc')
             ->deferLoading();
     }

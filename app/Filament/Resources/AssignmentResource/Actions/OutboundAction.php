@@ -116,27 +116,7 @@ class OutboundAction
     }
     protected static function searchEmployees(string $search): array
     {
-        $search = trim($search);
-
-        return User::query()
-            ->where(function ($query) use ($search) {
-                $terms = preg_split('/\s+/', $search) ?: [];
-
-                foreach ($terms as $term) {
-                    $term = trim($term);
-
-                    if ($term === '') {
-                        continue;
-                    }
-
-                    $query->where(function ($q) use ($term) {
-                        $q->where('manv', 'like', "%{$term}%")
-                            ->orWhere('name', 'like', "%{$term}%")
-                            ->orWhere('department', 'like', "%{$term}%");
-                    });
-                }
-            })
-            ->limit(50)
+        return User::searchByTerm($search)
             ->get()
             ->mapWithKeys(fn (User $user): array => [
                 $user->manv => static::formatEmployeeOption($user),

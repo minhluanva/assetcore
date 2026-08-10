@@ -22,6 +22,6 @@ class HardwareType extends Model
 
     public function hardware()
     {
-        return $this->hasMany(Hardware::class);
+        return $this->hasMany(Hardware::class, 'hardware_type', 'id');
     }
 }

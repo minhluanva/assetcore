@@ -14,9 +14,43 @@ use Illuminate\Support\Facades\Log;
 
 class AssignmentReportExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize, WithStyles
 {
+    protected $records;
+
+    public function __construct($records = null)
+    {
+        $this->records = $records;
+    }
+
     public function collection()
     {
         try {
+            if ($this->records !== null) {
+                if ($this->records instanceof \Illuminate\Support\Collection || $this->records instanceof \Illuminate\Database\Eloquent\Collection) {
+                    $this->records->loadMissing([
+                        'user',
+                        'asset.model.brand',
+                        'asset.hardware.installedSoftwareRecords',
+                        'asset.software',
+                        'asset.peripherals',
+                        'asset.assetStatus',
+                        'status'
+                    ]);
+                    return $this->records;
+                }
+
+                if ($this->records instanceof \Illuminate\Database\Eloquent\Builder) {
+                    return $this->records->with([
+                        'user',
+                        'asset.model.brand',
+                        'asset.hardware.installedSoftwareRecords',
+                        'asset.software',
+                        'asset.peripherals',
+                        'asset.assetStatus',
+                        'status'
+                    ])->get();
+                }
+            }
+
             $activeStatusId = \App\Models\AssignmentStatus::findByEnglishName('Active')?->id;
             $activeCond = $activeStatusId
                 ? "(assignment_status = {$activeStatusId} OR end_date IS NULL)"
@@ -24,12 +58,9 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
 
             $subQuery = \Illuminate\Support\Facades\DB::table('assignments')
                 ->selectRaw("
-                    SUBSTRING_INDEX(
-                        GROUP_CONCAT(
-                            id ORDER BY 
-                                (CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN 1 ELSE 0 END) DESC, 
-                                id DESC
-                        ), ',', 1git 
+                    COALESCE(
+                        MAX(CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN id END),
+                        MAX(id)
                     ) as id
                 ")
                 ->groupBy('asset_id');
@@ -37,14 +68,14 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             return Assignment::with([
                 'user',
                 'asset.model.brand',
-                'asset.hardware',
+                'asset.hardware.installedSoftwareRecords',
                 'asset.software',
                 'asset.peripherals',
                 'asset.assetStatus',
                 'status'
             ])
-            ->whereIn('id', $subQuery)
-            ->get();
+                ->whereIn('id', $subQuery)
+                ->get();
         } catch (\Exception $e) {
             Log::error('Error in AssignmentReportExport collection: ' . $e->getMessage());
             return collect([]);
@@ -62,16 +93,16 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             // Asset Information
             'IS Code',
             'Asset Code',
-            'Asset Type',
-            'Asset Name',
             'Specifications',
-            
+            'RAM',
+            'Storage',
+            'Antivirus',
+            'OS',
             // Status & Dates
             'Asset Status',
-            'Assignment Status',
             'Receive Date',
             'Return Date',
-            
+
             // Remarks
             'Remarks',
         ];
@@ -83,28 +114,83 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             $asset = $assignment->asset;
             $user = $assignment->user;
 
-            if (!$asset) {
-                Log::warning('Assignment ' . $assignment->id . ' has no asset');
-                return $this->getEmptyRow();
+            if (!$asset && !empty($assignment->asset_id)) {
+                $asset = \App\Models\Asset::with(['hardware.installedSoftwareRecords', 'software', 'peripherals', 'assetStatus'])->find($assignment->asset_id);
             }
 
-            // Get asset name
-            $assetName = 'N/A';
-            if ($asset->model && $asset->model->brand) {
-                if ($asset->asset_type === 'software') {
-                    $assetName = $asset->model->brand->name ?? 'N/A';
-                } else {
-                    $assetName = ($asset->model->brand->name ?? '') . ' ' . ($asset->model->name ?? '');
-                }
+            if (!$asset) {
+                Log::warning('Assignment ' . ($assignment->id ?? 'virtual') . ' has no asset');
+                return $this->getEmptyRow();
             }
 
             // Get specifications & IS code based on type
             $isCode = 'N/A';
             $specifications = 'N/A';
-            
+            $ramStr = 'N/A';
+            $storageStr = 'N/A';
+            $installedSoftwareStr = 'N/A';
+            $osStr = 'N/A';
+
             if ($asset->hardware) {
                 $isCode = $asset->hardware->IS_Code ?? 'N/A';
                 $specifications = $asset->hardware->specifications ?? 'N/A';
+                $osStr = $asset->hardware->os ?? 'N/A';
+
+                if (!empty($asset->hardware->ram)) {
+                    $ramVal = trim($asset->hardware->ram);
+                    $ramStr = is_numeric($ramVal) ? "{$ramVal}GB" : $ramVal;
+                }
+
+                $ssd = $asset->hardware->storage_type;
+                $hdd = $asset->hardware->storage_capacity;
+
+                $formatUnit = function ($val) {
+                    if ($val === null || $val === '') return null;
+                    $val = trim($val);
+                    if (is_numeric($val)) {
+                        $num = (float)$val;
+                        if ($num >= 1000) {
+                            $tb = round($num / 1000, 2);
+                            $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                            return "{$tbStr}TB";
+                        }
+                        if ($num < 32) {
+                            $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                            return "{$numStr}TB";
+                        }
+                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                        return "{$numStr}GB";
+                    }
+                    return $val;
+                };
+
+                $storageParts = [];
+                if ($ssd) {
+                    $storageParts[] = "SSD: " . $formatUnit($ssd);
+                }
+                if ($hdd) {
+                    $storageParts[] = "HDD: " . $formatUnit($hdd);
+                }
+                if (!empty($storageParts)) {
+                    $storageStr = implode(' | ', $storageParts);
+                }
+
+                $softwareList = $asset->hardware->installedSoftwareRecords;
+                if ($softwareList && $softwareList->isNotEmpty()) {
+                    $softwareStr = $softwareList->map(function ($sw) {
+                        $name = $sw->software_name;
+                        if (!$name)
+                            return null;
+                        if ($sw->version) {
+                            $name .= " (" . $sw->version . ")";
+                        }
+                        return $name;
+                    })->filter()->implode(', ');
+
+                    if (!empty($softwareStr)) {
+                        $installedSoftwareStr = $softwareStr;
+                    }
+                }
             } elseif ($asset->software) {
                 $specifications = 'Version: ' . ($asset->software->version ?? 'N/A');
             } elseif ($asset->peripherals) {
@@ -118,15 +204,16 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
 
                 $isCode,
                 $asset->Asset_Code ?? 'N/A',
-                $asset->asset_type ?? 'N/A',
-                trim($assetName) ?: 'N/A',
                 $specifications,
+                $ramStr,
+                $storageStr,
+                $installedSoftwareStr,
+                $osStr,
 
                 $asset->assetStatus ? $asset->assetStatus->asset_status : 'N/A',
-                $assignment->status ? $assignment->status->assignment_status : 'N/A',
                 $assignment->start_date ? \Carbon\Carbon::parse($assignment->start_date)->toDateString() : 'N/A',
                 $assignment->end_date ? \Carbon\Carbon::parse($assignment->end_date)->toDateString() : 'N/A',
-                
+
                 $assignment->remarks ?? 'N/A',
             ];
         } catch (\Exception $e) {
@@ -137,7 +224,7 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
 
     private function getEmptyRow()
     {
-        return array_fill(0, 13, 'N/A');
+        return array_fill(0, 14, 'N/A');
     }
 
     public function styles(Worksheet $sheet)

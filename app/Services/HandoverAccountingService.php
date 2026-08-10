@@ -8,6 +8,8 @@ use App\Notifications\FlexibleNotification;
 use Illuminate\Support\Facades\Notification;
 use Throwable;
 
+use App\Jobs\SendHandoverAccountingMailJob;
+
 class HandoverAccountingService
 {
     public function send(
@@ -23,53 +25,27 @@ class HandoverAccountingService
         $sentTo = implode(', ', $recipientList);
         $sentCc = implode(', ', $ccList);
 
-        try {
-            if (! $handover->isFullySigned()) {
-                throw new \RuntimeException(__('Handover is not fully signed.'));
-            }
-
-            if ($recipientList === []) {
-                throw new \RuntimeException(__('Recipient email is required.'));
-            }
-
-            $exportService = app(HandoverExportService::class);
-            $attachmentData = [[
-                'data' => $exportService->exportToPdf($handover),
-                'name' => $exportService->filename($handover),
-                'options' => ['mime' => 'application/pdf'],
-            ]];
-
-            foreach ($recipientList as $recipient) {
-                Notification::route('mail', $recipient)
-                    ->notify(new FlexibleNotification([
-                        'via' => ['mail'],
-                        'title' => $subject ?: __('Handover Protocol Completed'),
-                        'message' => $note ?: __('A fully signed handover protocol (:id) is attached for Accounting.', ['id' => $handover->id]),
-                        'actionLabel' => __('View Handovers'),
-                        'actionUrl' => url('/admin/handovers'),
-                        'type' => 'success',
-                        'attachmentData' => $attachmentData,
-                        'cc' => $ccList,
-                    ]));
-            }
-
-            return $handover->accountingLogs()->create([
-                'sent_by' => $sentBy,
-                'sent_to' => $sentTo,
-                'sent_cc' => $sentCc ?: null,
-                'note' => $note,
-                'status' => 'sent',
-            ]);
-        } catch (Throwable $e) {
-            return $handover->accountingLogs()->create([
-                'sent_by' => $sentBy,
-                'sent_to' => $sentTo ?: (is_string($recipients) ? $recipients : implode(', ', $recipients)),
-                'sent_cc' => $sentCc ?: (is_string($cc) ? $cc : (is_array($cc) ? implode(', ', $cc) : null)),
-                'note' => $note,
-                'status' => 'failed',
-                'error_message' => $e->getMessage(),
-            ]);
+        if (! $handover->isFullySigned()) {
+            throw new \RuntimeException(__('Handover is not fully signed.'));
         }
+
+        if ($recipientList === []) {
+            throw new \RuntimeException(__('Recipient email is required.'));
+        }
+
+        // 1. Create log record synchronously with status = 'pending'
+        $log = $handover->accountingLogs()->create([
+            'sent_by' => $sentBy,
+            'sent_to' => $sentTo,
+            'sent_cc' => $sentCc ?: null,
+            'note' => $note,
+            'status' => 'pending',
+        ]);
+
+        // 2. Dispatch background job to process PDF export & email sending
+        SendHandoverAccountingMailJob::dispatch($log->id, $subject);
+
+        return $log;
     }
 
     public function shouldAutoSend(Handover $handover): bool

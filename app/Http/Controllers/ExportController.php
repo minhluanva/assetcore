@@ -32,6 +32,26 @@ class ExportController extends Controller
         return Excel::download(new EmployeeExport(), $filename);
     }
 
+    public function exportWifiApTemplate()
+    {
+        return Excel::download(new \App\Exports\WifiAccessPointTemplateExport(), 'wifi_access_point_template.xlsx');
+    }
+
+    public function exportCameraTemplate()
+    {
+        return Excel::download(new \App\Exports\CameraTemplateExport(), 'camera_template.xlsx');
+    }
+
+    public function exportPrinterTemplate()
+    {
+        return Excel::download(new \App\Exports\PrinterTemplateExport(), 'printer_template.xlsx');
+    }
+
+    public function exportProjectorTemplate()
+    {
+        return Excel::download(new \App\Exports\ProjectorTemplateExport(), 'projector_template.xlsx');
+    }
+
     public function previewHandoverPdf(Handover $handover)
     {
         return $this->streamHandoverPdf($handover, true);

@@ -19,6 +19,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Forms\Form;
+use Filament\Forms\Get;
 use Filament\Forms\Components\Group;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -54,6 +55,7 @@ class CreateHardwareAsset extends CreateRecord
                                             ->label('Hardware Type')
                                             ->options(fn() => HardwareType::pluck('hardware_type', 'id'))
                                             ->required()
+                                            ->live()
                                             ->createOptionForm([
                                                 TextInput::make('hardware_type')
                                                     ->required()
@@ -83,7 +85,6 @@ class CreateHardwareAsset extends CreateRecord
                                     ->schema([
                                         Textarea::make('specifications')
                                             ->label(__('specifications'))
-                                            ->required()
                                             ->rows(3)
                                             ->placeholder('Intel Core i7-12700K, 32GB RAM, 1TB NVMe SSD...')
                                             ->columnSpan(1),
@@ -93,9 +94,10 @@ class CreateHardwareAsset extends CreateRecord
                                             ->placeholder(__('Thông tin bổ sung khác...'))
                                             ->columnSpan(1),
                                     ]),
-                                ]),
-                        ])
-                        ->columnSpan(['lg' => 2]),
+                                CommonFormComponents::getComputerSpecsSection(),
+                            ]),
+                    ])
+                    ->columnSpan(['lg' => 2]),
 
                 // Sidebar column (right side)
                 Group::make()
@@ -152,20 +154,24 @@ class CreateHardwareAsset extends CreateRecord
                     'hardware_type' => $data['hardware_type'],
                     'IS_Code' => $data['IS_Code'],
                     'Asset_Code' => $data['Asset_Code'] ?? null,
-                    'specifications' => $data['specifications'],
+                    'specifications' => $data['specifications'] ?? null,
+                    'cpu' => $data['cpu'] ?? null,
+                    'ram' => $data['ram'] ?? null,
+                    'storage_type' => $data['storage_type'] ?? null,
+                    'storage_capacity' => $data['storage_capacity'] ?? null,
+                    'gpu' => $data['gpu'] ?? null,
+                    'os' => $data['os'] ?? null,
                     'warranty_expiration' => $data['retirement_date'] ?? null,
                     'remarks' => $data['remarks'] ?? null,
                 ]);
 
-                // Attach software if selected
-                if (!empty($data['software'])) {
-                    $softwareRecords = Software::whereIn('asset_id', $data['software'])->pluck('asset_id');
-
-                    if ($softwareRecords->isNotEmpty()) {
-                        foreach ($softwareRecords as $softwareAssetId) {
+                // Save antivirus software list if provided
+                if (!empty($data['antivirus_list'])) {
+                    foreach ((array) $data['antivirus_list'] as $name) {
+                        if (!empty($name)) {
                             HardwareSoftware::create([
                                 'hardware_asset_id' => $asset->id,
-                                'software_asset_id' => $softwareAssetId
+                                'software_name' => trim($name),
                             ]);
                         }
                     }

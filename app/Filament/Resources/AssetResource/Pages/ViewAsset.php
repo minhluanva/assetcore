@@ -164,19 +164,44 @@ class ViewAsset extends ViewRecord
                                     ->label(__('Cấu hình & Ghi chú (RAM, SSD, VGA...)'))
                                     ->weight(FontWeight::Bold)
                                     ->copyable()
-                                    ->copyMessage(__('Copied!'))
-                                    ->copyMessageDuration(1000)
                                     ->placeholder(__('N/A'))
-                                    ->inlineLabel()
-                                    ->limit(20)
-                                    ->tooltip(function (TextEntry $component): ?string {
-                                        $state = $component->getState();
-
-                                        if (strlen($state) <= $component->getCharacterLimit()) {
-                                            return null;
-                                        }
-                                        return $state;
-                                    }),
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.cpu')
+                                    ->label('CPU')
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.ram')
+                                    ->label('RAM')
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.storage_type')
+                                    ->label(__('Storage Type'))
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.storage_capacity')
+                                    ->label(__('Storage Capacity'))
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.gpu')
+                                    ->label('GPU')
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
+                                TextEntry::make('hardware.os')
+                                    ->label(__('Operating System'))
+                                    ->weight(FontWeight::Bold)
+                                    ->copyable()
+                                    ->hidden(fn($state) => empty($state))
+                                    ->inlineLabel(),
                                 TextEntry::make('hardware.manufacturer')
                                     ->label('Manufacturer')
                                     ->weight(FontWeight::Bold)
@@ -265,7 +290,7 @@ class ViewAsset extends ViewRecord
                             ->icon('heroicon-o-code-bracket')
                             ->schema([
                                 TextEntry::make('software.version')
-                                   ->label(__('Version'))
+                                    ->label(__('Version'))
                                     ->weight(FontWeight::Bold)
                                     ->copyable()
                                     ->copyMessage(__('Copied!'))
@@ -639,6 +664,7 @@ class ViewAsset extends ViewRecord
             ])
             ->columns([
                 'lg' => 8
-            ]);;
+            ]);
+        ;
     }
 }

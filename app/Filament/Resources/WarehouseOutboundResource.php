@@ -171,28 +171,10 @@ class WarehouseOutboundResource extends Resource
                     ->placeholder(__('Search by ID, name, or department'))
                     ->searchable()
                     ->getSearchResultsUsing(function (string $search) {
-                        return \App\Models\User::query()
-                            ->where(function ($query) use ($search) {
-                                $searchTerms = explode(' ', trim($search));
-                                foreach ($searchTerms as $term) {
-                                    $term = trim($term);
-                                    if (empty($term))
-                                        continue;
-                                    $query->where(function ($query) use ($term) {
-                                        $query->where('manv', 'like', "%{$term}%")
-                                            ->orWhere('name', 'like', "%{$term}%")
-                                            ->orWhere('department', 'like', "%{$term}%");
-                                    });
-                                }
-                            })
-                            ->limit(50)
+                        return \App\Models\User::searchByTerm($search)
                             ->get()
                             ->mapWithKeys(function ($user) {
-                                $label = "{$user->manv} - {$user->name}";
-                                if ($user->department) {
-                                    $label .= " ({$user->department})";
-                                }
-                                return [$user->id => $label];
+                                return [$user->id => \App\Models\User::toSelectOption($user)];
                             })
                             ->toArray();
                     })
@@ -567,31 +549,11 @@ class WarehouseOutboundResource extends Resource
 
     protected static function searchUsers(string $search): array
     {
-        $search = trim($search);
-
-        return \App\Models\User::query()
+        return \App\Models\User::searchByTerm($search)
             ->whereNotNull('manv')
-            ->where(function ($query) use ($search) {
-                $terms = preg_split('/\s+/', $search) ?: [];
-
-                foreach ($terms as $term) {
-                    $term = trim($term);
-
-                    if ($term === '') {
-                        continue;
-                    }
-
-                    $query->where(function ($q) use ($term) {
-                        $q->where('manv', 'like', "%{$term}%")
-                            ->orWhere('name', 'like', "%{$term}%")
-                            ->orWhere('department', 'like', "%{$term}%");
-                    });
-                }
-            })
-            ->limit(50)
             ->get()
             ->mapWithKeys(fn($user): array => [
-                $user->id => static::formatUserOption($user),
+                $user->id => \App\Models\User::toSelectOption($user),
             ])
             ->toArray();
     }

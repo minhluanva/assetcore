@@ -44,20 +44,19 @@ class AssignmentTable
                     ? "(assignment_status = {$activeStatusId} OR end_date IS NULL)"
                     : "end_date IS NULL";
 
-                // Chúng ta sẽ lấy từ bảng Assets làm gốc để hiện cả máy chưa gán,
-                // ưu tiên bản ghi gán Active (hoặc end_date null), nếu không có mới lấy MAX(id)
+                // Pick the best assignment per asset using a simpler subquery:
+                // Prefer Active/open assignments, then fall back to the latest one.
                 $query->rightJoin('assets', 'assignments.asset_id', '=', 'assets.id')
                     ->where(function ($q) use ($activeCond) {
                     $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
-                        $subQuery->select(DB::raw("
-                                SUBSTRING_INDEX(
-                                    GROUP_CONCAT(
-                                        id ORDER BY 
-                                            (CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN 1 ELSE 0 END) DESC, 
-                                            id DESC
-                                    ), ',', 1
+                        // First try: pick MAX(id) among active/open assignments
+                        // If none exist for an asset, the COALESCE picks MAX(id) overall
+                        $subQuery->selectRaw("
+                                COALESCE(
+                                    MAX(CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN id END),
+                                    MAX(id)
                                 )
-                            "))
+                            ")
                             ->from('assignments')
                             ->groupBy('asset_id');
                     })->orWhereNull('assignments.id');
@@ -65,10 +64,29 @@ class AssignmentTable
                     ->where('assets.asset_type', 'hardware')
                     ->join('hardware', 'assets.id', '=', 'hardware.asset_id')
                     ->leftJoin('hardware_types', 'hardware.hardware_type', '=', 'hardware_types.id')
-                    ->select('assignments.*', 'assets.id as asset_id', 'assets.id as asset_primary_id');
+                    ->leftJoin('lifecycles', 'lifecycles.asset_id', '=', 'assets.id')
+                    ->leftJoin('software as _sw', '_sw.asset_id', '=', 'assets.id')
+                    ->leftJoin('license_types as _lt', '_lt.id', '=', '_sw.license_type')
+                    ->select('assignments.*', 'assets.id as asset_id', 'assets.id as asset_primary_id')
+                    ->addSelect([
+                        'hardware.ram as hw_ram',
+                        'hardware.storage_capacity as hw_storage_capacity',
+                        'hardware.storage_type as hw_storage_type',
+                        'hardware.os as hw_os',
+                        'hardware.specifications as hw_specifications',
+                    ])
+                    ->addSelect(\App\Models\Lifecycle::getStatusSqlExpression('lifecycles', 'assets'));
 
                 // Explicitly eager load all relationships
-                $query->with(['user', 'status', 'asset.model.brand', 'asset.hardware.hardwareType', 'asset.assetStatus.color', 'asset.lifecycle']);
+                $query->with([
+                    'user',
+                    'status',
+                    'asset.model.brand',
+                    'asset.hardware.hardwareType',
+                    'asset.hardware.installedSoftwareRecords',
+                    'asset.assetStatus.color',
+                    'asset.lifecycle'
+                ]);
             })
             ->columns(static::getColumns())
             ->filters(static::getFilters())
@@ -123,6 +141,22 @@ class AssignmentTable
                         ])
                         : null;
                 }),
+                            TextColumn::make('asset.assetStatus.asset_status')
+                ->label(__('Status'))
+                ->badge()
+                ->color(fn($record) => match ($record->asset?->assetStatus?->asset_status) {
+                    'Active' => 'success',
+                    'Pending' => 'warning',
+                    'Lost', 'Stolen' => 'danger',
+                    'Disposing' => 'gray',
+                    default => 'info',
+                })
+                ->sortable()
+                ->searchable(query: function (Builder $query, string $search) {
+                    return $query->whereHas('asset.assetStatus', function ($q) use ($search) {
+                        $q->where('asset_status', 'like', "%{$search}%");
+                    });
+                }),
             TextColumn::make('asset.hardware.hardwareType.hardware_type')
                 ->label(__('Hardware Type'))
                 ->searchable(query: function ($query, string $search) {
@@ -130,15 +164,103 @@ class AssignmentTable
                 })
                 ->sortable()
                 ->placeholder(__('N/A')),
-            TextColumn::make('asset.hardware.specifications')
+            TextColumn::make('specifications')
                 ->label(__('Specifications'))
+                ->getStateUsing(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
                 ->limit(40)
-                ->tooltip(fn($record) => $record->asset?->hardware?->specifications)
+                ->tooltip(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
+                ->placeholder(__('N/A'))
                 ->toggleable(isToggledHiddenByDefault: false)
-                ->searchable(query: function ($query, string $search) {
-                    return $query->where('hardware.specifications', 'like', "%{$search}%");
+                ->searchable(query: fn($query, string $search) => $query->where('hardware.specifications', 'like', "%{$search}%")),
+            TextColumn::make('ram')
+                ->label(__('RAM'))
+                ->getStateUsing(function ($record) {
+                    $ram = $record->hw_ram ?? $record->asset?->hardware?->ram;
+                    if (!$ram) return null;
+                    $ram = trim($ram);
+                    return is_numeric($ram) ? "{$ram}GB" : $ram;
                 })
-                ->placeholder(__('N/A')),
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: false)
+                ->searchable(query: fn($query, string $search) => $query->where('hardware.ram', 'like', "%{$search}%")),
+            TextColumn::make('storage')
+                ->label(__('Storage'))
+                ->getStateUsing(function ($record) {
+                    $ssd = $record->hw_storage_type ?? ($record->asset ?? null)?->hardware?->storage_type;
+                    $hdd = $record->hw_storage_capacity ?? ($record->asset ?? null)?->hardware?->storage_capacity;
+
+                    $formatUnit = function ($val) {
+                        if ($val === null || $val === '') return null;
+                        $val = trim($val);
+                        if (is_numeric($val)) {
+                            $num = (float)$val;
+                            if ($num >= 1000) {
+                                $tb = round($num / 1000, 2);
+                                $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                return "{$tbStr}TB";
+                            }
+                            if ($num < 32) {
+                                $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                return "{$numStr}TB";
+                            }
+                            $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                            return "{$numStr}GB";
+                        }
+                        return $val;
+                    };
+
+                    $parts = [];
+                    if ($ssd) {
+                        $parts[] = "SSD: " . $formatUnit($ssd);
+                    }
+                    if ($hdd) {
+                        $parts[] = "HDD: " . $formatUnit($hdd);
+                    }
+
+                    return !empty($parts) ? implode(' | ', $parts) : null;
+                })
+                ->badge()
+                ->color('gray')
+                ->listWithLineBreaks()
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: false)
+                ->searchable(query: fn($query, string $search) => $query->where(function ($q) use ($search) {
+                    $q->where('hardware.storage_capacity', 'like', "%{$search}%")
+                        ->orWhere('hardware.storage_type', 'like', "%{$search}%");
+                })),
+            TextColumn::make('os')
+                ->label(__('OS'))
+                ->getStateUsing(fn($record) => $record->hw_os ?? $record->asset?->hardware?->os)
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: false)
+                ->searchable(query: fn($query, string $search) => $query->where('hardware.os', 'like', "%{$search}%")),
+            TextColumn::make('installed_software')
+                ->label(__('Antivirus'))
+                ->getStateUsing(function ($record) {
+                    $softwareList = $record->asset?->hardware?->installedSoftwareRecords;
+                    if (!$softwareList || $softwareList->isEmpty()) {
+                        return null;
+                    }
+
+                    return $softwareList->map(function ($sw) {
+                        $name = $sw->software_name;
+                        if (!$name) return null;
+                        if ($sw->version) {
+                            $name .= " (" . $sw->version . ")";
+                        }
+                        return $name;
+                    })->filter()->values()->toArray();
+                })
+                ->badge()
+                ->separator(',')
+                ->placeholder(__('N/A'))
+                ->toggleable(isToggledHiddenByDefault: false)
+                ->searchable(query: function (Builder $query, string $search) {
+                    return $query->whereHas('asset.hardware.installedSoftwareRecords', function ($q) use ($search) {
+                        $q->where('software_name', 'like', "%{$search}%")
+                            ->orWhere('version', 'like', "%{$search}%");
+                    });
+                }),
             TextColumn::make('user.name')
                 ->label(__('Employee'))
                 ->formatStateUsing(function ($state, $record) {
@@ -155,11 +277,7 @@ class AssignmentTable
         ");
                 })
                 ->searchable(query: function ($query, string $search) {
-                    return $query->whereHas('user', function ($inner) use ($search) {
-                        $inner->where('name', 'like', "%{$search}%")
-                            ->orWhere('manv', 'like', "%{$search}%")
-                            ->orWhere('department', 'like', "%{$search}%");
-                    });
+                    return $query->whereHas('user', fn($q) => $q->searchByTerm($search));
                 })
                 ->sortable(query: function (Builder $query, string $direction) {
                     return $query->orderBy(
@@ -169,26 +287,10 @@ class AssignmentTable
                         $direction
                     );
                 }),
-            TextColumn::make('asset.assetStatus.asset_status')
-                ->label(__('Status'))
-                ->badge()
-                ->color(fn($record) => match ($record->asset?->assetStatus?->asset_status) {
-                    'Active' => 'success',
-                    'Pending' => 'warning',
-                    'Lost', 'Stolen' => 'danger',
-                    'Disposing' => 'gray',
-                    default => 'info',
-                })
-                ->sortable()
-                ->searchable(query: function (Builder $query, string $search) {
-                    return $query->whereHas('asset.assetStatus', function ($q) use ($search) {
-                        $q->where('asset_status', 'like', "%{$search}%");
-                    });
-                }),
             TextColumn::make('lifecycle_status')
                 ->label(__('Lifecycle Status'))
                 ->tooltip(__('Lifecycle Status is determined by the asset type and lifecycle dates'))
-                ->getStateUsing(fn($record): string => $record->asset?->lifecycle?->getLifecycleStatus() ?? 'Unknown')
+                ->getStateUsing(fn($record): string => $record->lifecycle_status_sql ?? ($record->asset?->lifecycle?->getLifecycleStatus() ?? 'Unknown'))
                 ->badge()
                 ->color(fn(string $state): string => match ($state) {
                     'Active' => 'success',
@@ -309,21 +411,49 @@ class AssignmentTable
     protected static function getFilters(): array
     {
         return [
-            SelectFilter::make('asset_status')
-                ->label(__('Filter by Asset Status'))
+            SelectFilter::make('hardware_type')
+                ->label(__('Filter by Hardware Type'))
+                ->indicator(__('Hardware Type'))
                 ->searchable()
-                ->indicator(__('Status'))
-                ->options(\App\Models\AssetStatus::all()->mapWithKeys(fn($s) => [$s->id => $s->asset_status])->toArray())
-                ->query(function (Builder $query, array $data) {
-                    if (empty($data['value']))
-                        return;
-                    $query->whereHas('asset', fn($q) => $q->where('asset_status', $data['value']));
+                ->preload()
+                ->options(fn () => \Illuminate\Support\Facades\Cache::remember(
+                    'filter_hardware_type_options',
+                    3600,
+                    fn () => \App\Models\HardwareType::whereHas('hardware.asset.assignments')
+                        ->orderBy('hardware_type')
+                        ->pluck('hardware_type', 'id')
+                        ->toArray()
+                ))
+                ->query(function (Builder $query, array $data): Builder {
+                    if (empty($data['value'])) {
+                        return $query;
+                    }
+
+                    return $query->whereHas('asset.hardware', fn (Builder $hwQuery) => $hwQuery->where('hardware_type', $data['value']));
                 }),
-            SelectFilter::make('employee_id')
-                ->label(__('Filter by Employee Name'))
-                ->relationship('user', 'name')
+            SelectFilter::make('department')
+                ->label(__('Filter by Department'))
+                ->indicator(__('Department'))
                 ->searchable()
-                ->indicator(__('Employee')),
+                ->preload()
+                ->options(fn () => \Illuminate\Support\Facades\Cache::remember(
+                    'filter_department_options',
+                    3600,
+                    fn () => \App\Models\User::whereHas('assignments')
+                        ->whereNotNull('department')
+                        ->where('department', '!=', '')
+                        ->distinct()
+                        ->orderBy('department')
+                        ->pluck('department', 'department')
+                        ->toArray()
+                ))
+                ->query(function (Builder $query, array $data): Builder {
+                    if (empty($data['value'])) {
+                        return $query;
+                    }
+
+                    return $query->whereHas('user', fn (Builder $userQuery) => $userQuery->where('department', $data['value']));
+                }),
             SelectFilter::make('lifecycle_status')
                 ->label(__('Filter by Lifecycle Status'))
                 ->indicator(__('Lifecycle Status'))
@@ -338,6 +468,33 @@ class AssignmentTable
                         fn(Builder $lifecycleQuery) => $lifecycleQuery->withLifecycleStatus($data['value'])
                     );
                 }),
+            SelectFilter::make('installed_software')
+                ->label(__('Filter by Antivirus'))
+                ->indicator(__('Antivirus'))
+                ->searchable()
+                ->preload()
+                ->options(fn () => \Illuminate\Support\Facades\Cache::remember(
+                    'filter_installed_software_options',
+                    300,
+                    function () {
+                        return \App\Models\HardwareSoftware::query()
+                            ->whereNotNull('software_name')
+                            ->where('software_name', '!=', '')
+                            ->distinct()
+                            ->orderBy('software_name')
+                            ->pluck('software_name', 'software_name')
+                            ->toArray();
+                    }
+                ))
+                ->query(function (Builder $query, array $data): Builder {
+                    if (empty($data['value'])) {
+                        return $query;
+                    }
+
+                    return $query->whereHas('asset.hardware.installedSoftwareRecords', function (Builder $swQuery) use ($data) {
+                        $swQuery->where('software_name', $data['value']);
+                    });
+                }),
         ];
     }
 
@@ -345,6 +502,100 @@ class AssignmentTable
     {
         return [
             BulkActionGroup::make([
+                BulkAction::make('export_selected')
+                    ->label(__('Export Selected Assignments'))
+                    ->icon('heroicon-o-document-arrow-down')
+                    ->color('success')
+                    ->action(function (\Illuminate\Support\Collection $records) {
+                        return \Maatwebsite\Excel\Facades\Excel::download(
+                            new \App\Exports\AssignmentReportExport($records),
+                            'selected_assignments_' . date('Y-m-d_H-i-s') . '.xlsx'
+                        );
+                    }),
+                BulkAction::make('create_maintenance_plan')
+                    ->label(__('Schedule Maintenance Plan'))
+                    ->icon('heroicon-o-wrench-screwdriver')
+                    ->color('warning')
+                    ->form([
+                        DatePicker::make('scheduled_date')
+                            ->label(__('Scheduled Maintenance Date'))
+                            ->default(now()->addDays(7))
+                            ->required(),
+
+                        Select::make('priority')
+                            ->label(__('Priority Level'))
+                            ->options([
+                                'Low' => __('Low'),
+                                'Medium' => __('Medium'),
+                                'High' => __('High'),
+                                'Critical' => __('Critical'),
+                            ])
+                            ->default('Medium')
+                            ->required(),
+
+                        Textarea::make('issue_description')
+                            ->label(__('Maintenance Description / Plan'))
+                            ->default(__('Routine hardware maintenance, cleaning, and inspection.'))
+                            ->rows(3)
+                            ->required(),
+
+                        \Filament\Forms\Components\Toggle::make('send_notification')
+                            ->label(__('Send Email Notification to Current Assigned Users'))
+                            ->default(true)
+                            ->helperText(__('If enabled, an email notification will be queued and sent to each user currently assigned to the selected assets.')),
+                    ])
+                    ->action(function (\Illuminate\Support\Collection $records, array $data) {
+                        $createdCount = 0;
+
+                        foreach ($records as $assignment) {
+                            $asset = $assignment->asset;
+                            $user = $assignment->user;
+
+                            if (!$asset) {
+                                continue;
+                            }
+
+                            $ticket = \App\Models\SupportTicket::create([
+                                'type' => 'maintenance',
+                                'user_id' => $user?->id ?? auth()->id(),
+                                'asset_id' => $asset->id,
+                                'scheduled_date' => $data['scheduled_date'],
+                                'issue_description' => $data['issue_description'],
+                                'priority' => $data['priority'],
+                                'status' => 'Open',
+                                'mail_sent' => false,
+                            ]);
+
+                            if (!empty($data['send_notification']) && $user && $user->email) {
+                                try {
+                                    $user->notify(new \App\Notifications\FlexibleNotification([
+                                        'via' => ['mail'],
+                                        'title' => __('Maintenance Plan Scheduled'),
+                                        'message' => __('Your assigned device (:code - :name) is scheduled for maintenance on :date.', [
+                                            'code' => $asset->Asset_Code ?? 'N/A',
+                                            'name' => $asset->asset ?? 'Device',
+                                            'date' => \Carbon\Carbon::parse($data['scheduled_date'])->format('d/m/Y'),
+                                        ]),
+                                        'actionLabel' => __('View Tickets'),
+                                        'actionUrl' => url('/user/support-tickets'),
+                                        'type' => 'info',
+                                    ]));
+                                    $ticket->update(['mail_sent' => true]);
+                                } catch (\Throwable $e) {
+                                    Log::error("Failed sending maintenance email to user {$user->id}: " . $e->getMessage());
+                                }
+                            }
+
+                            $createdCount++;
+                        }
+
+                        Notification::make()
+                            ->title(__('Maintenance Plan Created'))
+                            ->body(__('Successfully created maintenance tickets for :count selected assets.', ['count' => $createdCount]))
+                            ->success()
+                            ->send();
+                    }),
+
                 BulkAction::make('view_selected')
                     ->label(__('View Selected List'))
                     ->icon('heroicon-o-queue-list')
@@ -459,12 +710,15 @@ class AssignmentTable
                     }),
                 DeleteBulkAction::make()
                     ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
-                        foreach ($records as $record) {
-                            $asset = \App\Models\Asset::find($record->asset_id);
-                            if ($asset) {
-                                $asset->delete();
-                            }
+                        // Lấy toàn bộ Asset liên quan trong 1 query duy nhất (thay vì
+                        // Asset::find() lặp lại cho từng record), nhưng vẫn gọi delete()
+                        // trên từng model để AssetObserver / event "deleting" chạy đúng như cũ.
+                        $assets = \App\Models\Asset::whereIn('id', $records->pluck('asset_id')->filter())->get();
+
+                        foreach ($assets as $asset) {
+                            $asset->delete();
                         }
+
                         Notification::make()
                             ->title(__('Hardware Records Deleted'))
                             ->success()
@@ -660,30 +914,11 @@ class AssignmentTable
                             ->placeholder(__('Select from registered employees'))
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search): array {
-                                $search = trim($search);
-                                return User::query()
-                                    ->where(function ($query) use ($search) {
-                                        $terms = preg_split('/\s+/', $search) ?: [];
-                                        foreach ($terms as $term) {
-                                            $term = trim($term);
-                                            if ($term === '')
-                                                continue;
-                                            $query->where(function ($q) use ($term) {
-                                                $q->where('manv', 'like', "%{$term}%")
-                                                    ->orWhere('name', 'like', "%{$term}%")
-                                                    ->orWhere('department', 'like', "%{$term}%");
-                                            });
-                                        }
-                                    })
-                                    ->limit(50)
+                                return User::searchByTerm($search)
                                     ->get()
-                                    ->mapWithKeys(function (User $user): array {
-                                        $label = "{$user->manv} - {$user->name}";
-                                        if ($user->department) {
-                                            $label .= " ({$user->department})";
-                                        }
-                                        return [$user->manv => $label];
-                                    })
+                                    ->mapWithKeys(fn(User $user): array => [
+                                        $user->manv => User::toSelectOption($user),
+                                    ])
                                     ->toArray();
                             })
                             ->getOptionLabelUsing(function ($value): ?string {
@@ -944,27 +1179,7 @@ class AssignmentTable
     }
     protected static function searchEmployees(string $search): array
     {
-        $search = trim($search);
-
-        return User::query()
-            ->where(function ($query) use ($search) {
-                $terms = preg_split('/\s+/', $search) ?: [];
-
-                foreach ($terms as $term) {
-                    $term = trim($term);
-
-                    if ($term === '') {
-                        continue;
-                    }
-
-                    $query->where(function ($q) use ($term) {
-                        $q->where('manv', 'like', "%{$term}%")
-                            ->orWhere('name', 'like', "%{$term}%")
-                            ->orWhere('department', 'like', "%{$term}%");
-                    });
-                }
-            })
-            ->limit(50)
+        return User::searchByTerm($search)
             ->get()
             ->mapWithKeys(fn(User $user): array => [
                 $user->manv => static::formatEmployeeOption($user),

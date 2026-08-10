@@ -134,7 +134,7 @@ class Handover extends Model
                         'title' => __('Handover Protocol Completed'),
                         'message' => __('All parties have signed the handover protocol (:id). You can find the official document attached.', ['id' => $this->id]),
                         'actionLabel' => __('View in App'),
-                        'actionUrl' => url('/app/handovers'),
+                        'actionUrl' => url('/user/handovers'),
                         'type' => 'success',
                         'attachmentData' => $attachmentData ?: null,
                     ]))->locale(app()->getLocale()));

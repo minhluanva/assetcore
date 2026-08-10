@@ -41,6 +41,8 @@ class AdminPanelProvider extends PanelProvider
             ->brandName('AssetCore')
             ->login(CustomLogin::class)
             ->profile(EditProfile::class)
+            ->sidebarWidth('17rem')
+            ->sidebarCollapsibleOnDesktop()
             ->colors([
                 'primary' => Color::Blue,
             ])
@@ -56,9 +58,18 @@ class AdminPanelProvider extends PanelProvider
                     ->label(StockNavigation::MODULE_LABEL)
                     ->icon('heroicon-o-archive-box')
                     ->sort(15)
-                    ->url(fn (): string => StockNavigation::inventoryUrl())
-                    ->isActiveWhen(fn (): bool => StockNavigation::isStockRoute()),
+                    ->url(fn(): string => StockNavigation::inventoryUrl())
+                    ->isActiveWhen(fn(): bool => StockNavigation::isStockRoute()),
             ])
+            ->maxContentWidth(MaxWidth::Full)
+            ->renderHook(
+                \Filament\View\PanelsRenderHook::HEAD_END,
+                fn() => view('filament.components.compact-theme-styles')
+            )
+            ->renderHook(
+                'panels::sidebar.nav.start',
+                fn() => view('filament.components.sidebar-assignments-item')
+            )
             ->navigationGroups([
                 \Filament\Navigation\NavigationGroup::make()
                     ->label(__('Manage Assets'))
@@ -97,6 +108,9 @@ class AdminPanelProvider extends PanelProvider
                     ->label(__('Reports'))
                     ->collapsed(),
                 \Filament\Navigation\NavigationGroup::make()
+                    ->label(__('Infrastructure'))
+                    ->collapsed(),
+                \Filament\Navigation\NavigationGroup::make()
                     ->label(__('Filament Shield'))
                     ->collapsed(),
                 \Filament\Navigation\NavigationGroup::make()
@@ -127,7 +141,7 @@ class AdminPanelProvider extends PanelProvider
             ])
 
             ->globalSearch(AssignmentGlobalSearchProvider::class)
-            ->maxContentWidth(MaxWidth::Full)       
+            ->maxContentWidth(MaxWidth::Full)
             ->unsavedChangesAlerts()
             ->breadcrumbs(true)
             ->collapsibleNavigationGroups()
@@ -204,11 +218,11 @@ class AdminPanelProvider extends PanelProvider
             )
             ->renderHook(
                 'panels::user-menu.before',
-                fn (): string => view('filament.components.panel-switch')->render(),
+                fn(): string => view('filament.components.panel-switch')->render(),
             )
             ->renderHook(
                 'panels::body.end',
-                fn (): string => '
+                fn(): string => '
                     <script data-navigate-once>
                         if ("serviceWorker" in navigator) {
                             window.addEventListener("load", () => {

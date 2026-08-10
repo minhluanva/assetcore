@@ -11,7 +11,7 @@ class Rack extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['location_id', 'name', 'total_u_slots'];
+    protected $fillable = ['location_id', 'name', 'position_detail', 'total_u_slots'];
 
     public function location(): BelongsTo
     {

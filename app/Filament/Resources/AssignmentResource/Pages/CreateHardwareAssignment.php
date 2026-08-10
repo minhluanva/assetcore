@@ -47,33 +47,16 @@ class CreateHardwareAssignment extends CreateRecord
                                             ->placeholder(__('Search by Mã NV, name or department'))
                                             ->searchable()
                                             ->getSearchResultsUsing(function (string $search) {
-                                                return \App\Models\User::query()
-                                                    ->where(function ($query) use ($search) {
-                                                        $searchTerms = explode(' ', trim($search));
-                                                        foreach ($searchTerms as $term) {
-                                                            $term = trim($term);
-                                                            if (empty($term)) continue;
-                                                            $query->where(function ($query) use ($term) {
-                                                                $query->where('manv', 'like', "%{$term}%")
-                                                                    ->orWhere('name', 'like', "%{$term}%")
-                                                                    ->orWhere('department', 'like', "%{$term}%");
-                                                            });
-                                                        }
-                                                    })
-                                                    ->limit(50)
+                                                return \App\Models\User::searchByTerm($search)
                                                     ->get()
                                                     ->mapWithKeys(function ($user) {
-                                                        $label = "{$user->manv} - {$user->name}";
-                                                        if ($user->department) {
-                                                            $label .= " ({$user->department})";
-                                                        }
-                                                        return [$user->manv => $label];
+                                                        return [$user->manv => \App\Models\User::toSelectOption($user)];
                                                     })
                                                     ->toArray();
                                             })
                                             ->getOptionLabelUsing(function ($value) {
                                                 $user = \App\Models\User::where('manv', $value)->first();
-                                                return $user ? "{$user->manv} - {$user->name} " . ($user->department ? "({$user->department})" : "") : null;
+                                                return $user ? \App\Models\User::toSelectOption($user) : null;
                                             })
                                             ->inlineLabel(),
                                         \Filament\Forms\Components\DatePicker::make('assignment_date')
@@ -97,6 +80,7 @@ class CreateHardwareAssignment extends CreateRecord
                                             ->label(__('Hardware Type'))
                                             ->options(fn() => HardwareType::pluck('hardware_type', 'id'))
                                             ->required()
+                                            ->live()
                                             ->createOptionForm([
                                                 TextInput::make('hardware_type')
                                                     ->required()
@@ -114,12 +98,10 @@ class CreateHardwareAssignment extends CreateRecord
                                             ->required()
                                             ->placeholder('SN123456789')
                                             ->inlineLabel(),
-                                    ]),
-                                Grid::make(2)
+                                    ]),                                 Grid::make(2)
                                     ->schema([
                                         Textarea::make('specifications')
                                             ->label(__('Specifications'))
-                                            ->required()
                                             ->rows(3)
                                             ->placeholder('Intel Core i7, 16GB RAM, 512GB SSD...')
                                             ->columnSpan(1),
@@ -129,6 +111,7 @@ class CreateHardwareAssignment extends CreateRecord
                                             ->placeholder(__('Additional information...'))
                                             ->columnSpan(1),
                                     ]),
+                                CommonFormComponents::getComputerSpecsSection(),
                                 ]),
                         ])
                         ->columnSpan(['lg' => 2]),
@@ -166,10 +149,28 @@ class CreateHardwareAssignment extends CreateRecord
                 'hardware_type' => $data['hardware_type'],
                 'IS_Code' => $data['IS_Code'],
                 'Asset_Code' => $data['Asset_Code'] ?? null,
-                'specifications' => $data['specifications'],
+                'specifications' => $data['specifications'] ?? null,
+                'cpu' => $data['cpu'] ?? null,
+                'ram' => $data['ram'] ?? null,
+                'storage_type' => $data['storage_type'] ?? null,
+                'storage_capacity' => $data['storage_capacity'] ?? null,
+                'gpu' => $data['gpu'] ?? null,
+                'os' => $data['os'] ?? null,
                 'warranty_expiration' => $data['retirement_date'] ?? null,
                 'remarks' => $data['remarks'] ?? null,
             ]);
+
+            // Save antivirus software list if provided
+            if (!empty($data['antivirus_list'])) {
+                foreach ((array) $data['antivirus_list'] as $name) {
+                    if (!empty($name)) {
+                        \App\Models\HardwareSoftware::create([
+                            'hardware_asset_id' => $asset->id,
+                            'software_name' => trim($name),
+                        ]);
+                    }
+                }
+            }
 
             // 3. Create Lifecycle & Purchase
             if (!empty($data['acquisition_date'])) {

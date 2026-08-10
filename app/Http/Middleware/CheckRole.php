@@ -13,12 +13,12 @@ class CheckRole
     {
         if (!Auth::check()) {
             $intendedUrl = $request->url();
-            $loginPath = str_contains($intendedUrl, '/admin') ? '/admin/login' : '/app/login';
+            $loginPath = str_contains($intendedUrl, '/admin') ? '/admin/login' : '/user/login';
             return redirect($loginPath)->with('error', 'Please log in to access this page.');
         }
 
         if (!Auth::user()->hasAnyRole($roles)) {
-            $dashboardPath = Auth::user()->hasRole('admin') ? '/admin' : '/app';
+            $dashboardPath = Auth::user()->hasRole('admin') ? '/admin' : '/user';
 
             Notification::make()
                 ->title('Access Denied')

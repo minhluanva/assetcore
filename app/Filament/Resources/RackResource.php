@@ -49,6 +49,10 @@ class RackResource extends Resource
                             ->relationship('location', 'name', fn (Builder $query) => $query->active())
                             ->searchable()
                             ->required(),
+                        Forms\Components\TextInput::make('position_detail')
+                            ->label(__('Detailed Position / Room'))
+                            ->placeholder(__('e.g. Server Room 2nd Floor, Row B'))
+                            ->maxLength(255),
                         Forms\Components\TextInput::make('total_u_slots')
                             ->label(__('Total U Slots'))
                             ->numeric()
@@ -68,6 +72,11 @@ class RackResource extends Resource
                     ->sortable(),
                 Tables\Columns\TextColumn::make('location.name')
                     ->label(__('Location'))
+                    ->searchable()
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('position_detail')
+                    ->label(__('Detailed Position / Room'))
+                    ->placeholder('-')
                     ->searchable()
                     ->sortable(),
                 Tables\Columns\TextColumn::make('total_u_slots')
@@ -91,6 +100,12 @@ class RackResource extends Resource
             ])
             ->actions([
                 Tables\Actions\EditAction::make(),
+                Tables\Actions\ReplicateAction::make()
+                    ->label(__('Nhân bản'))
+                    ->excludeAttributes([])
+                    ->beforeReplicaSaved(function (Rack $replica) {
+                        $replica->name = $replica->name . ' (Copy)';
+                    }),
                 Tables\Actions\DeleteAction::make(),
             ])
             ->bulkActions([

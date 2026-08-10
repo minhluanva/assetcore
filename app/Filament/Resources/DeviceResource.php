@@ -67,22 +67,21 @@ class DeviceResource extends Resource
                     ->schema([
                         Forms\Components\Select::make('location_id')
                             ->label(__('Location'))
-                            ->helperText(__('Select the server room / site where this device is installed'))
+                            ->helperText(__('Select the location / site where this device is installed'))
                             ->options(fn () => \App\Models\DeviceLocation::active()->pluck('name', 'id'))
                             ->searchable()
                             ->preload()
                             ->required()
                             ->live()
                             ->afterStateHydrated(function (Forms\Set $set, ?\App\Models\Device $record) {
-                                if ($record && $record->rack) {
-                                    $set('location_id', $record->rack->location_id);
+                                if ($record) {
+                                    $set('location_id', $record->location_id ?? $record->rack?->location_id);
                                 }
                             })
-                            ->dehydrated(false)
                             ->afterStateUpdated(fn (Forms\Set $set) => $set('rack_id', null)),
                         Forms\Components\Select::make('rack_id')
                             ->label(__('Rack'))
-                            ->helperText(__('Select the rack inside the chosen location'))
+                            ->helperText(__('Select the rack inside the chosen location (Leave blank for off-rack devices like Wifi, Speakers, Cameras)'))
                             ->options(function (Forms\Get $get) {
                                 $locationId = $get('location_id');
                                 if (!$locationId) return \App\Models\Rack::pluck('name', 'id');
@@ -90,7 +89,7 @@ class DeviceResource extends Resource
                             })
                             ->searchable()
                             ->preload()
-                            ->required(),
+                            ->nullable(),
                         Forms\Components\TextInput::make('management_ip')
                             ->label(__('Management IP'))
                             ->helperText(__('IP address for device management (iLO, iDRAC, etc.)'))
@@ -124,8 +123,26 @@ class DeviceResource extends Resource
                     ->label(__('Device Type'))
                     ->badge()
                     ->sortable(),
+                Tables\Columns\TextColumn::make('brand')
+                    ->label(__('Brand'))
+                    ->searchable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                Tables\Columns\TextColumn::make('model')
+                    ->label(__('Model'))
+                    ->badge()
+                    ->color('gray')
+                    ->searchable()
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('location.name')
+                    ->label(__('Location'))
+                    ->default(fn ($record) => $record->rack?->location?->name)
+                    ->searchable()
+                    ->sortable(),
                 Tables\Columns\TextColumn::make('rack.name')
                     ->label(__('Rack'))
+                    ->formatStateUsing(fn ($state, $record) => $record->rack_id ? $state : __('Off-Rack'))
+                    ->badge()
+                    ->color(fn ($record) => $record->rack_id ? 'info' : 'warning')
                     ->searchable()
                     ->sortable(),
                 Tables\Columns\TextColumn::make('management_ip')
@@ -152,12 +169,27 @@ class DeviceResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('device_type_id')
                     ->label(__('Device Type'))
-                    ->relationship('deviceType', 'name'),
-                Tables\Filters\SelectFilter::make('status')
-                    ->label(__('Status')),
+                    ->relationship('deviceType', 'name')
+                    ->searchable()
+                    ->preload(),
+                Tables\Filters\SelectFilter::make('location_id')
+                    ->label(__('Location'))
+                    ->relationship('location', 'name')
+                    ->searchable()
+                    ->preload(),
                 Tables\Filters\SelectFilter::make('rack_id')
                     ->label(__('Rack'))
-                    ->relationship('rack', 'name'),
+                    ->relationship('rack', 'name')
+                    ->searchable()
+                    ->preload(),
+                Tables\Filters\SelectFilter::make('status')
+                    ->label(__('Status'))
+                    ->options([
+                        'active' => __('Active'),
+                        'inactive' => __('Inactive'),
+                        'maintenance' => __('Maintenance'),
+                        'decommissioned' => __('Decommissioned'),
+                    ]),
             ])
             ->actions([
                 Tables\Actions\EditAction::make(),

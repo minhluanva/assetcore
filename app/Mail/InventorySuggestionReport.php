@@ -9,9 +9,15 @@ use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class InventorySuggestionReport extends Mailable
+use Illuminate\Contracts\Queue\ShouldQueue;
+
+class InventorySuggestionReport extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
+
+    public int $tries = 3;
+    public array $backoff = [30, 60, 120];
+    public int $timeout = 120;
 
     public $suggestions;
     public $notes;

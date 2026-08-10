@@ -93,6 +93,11 @@ class Asset extends Model
         return $this->hasMany(Assignment::class);
     }
 
+    public function supportTickets()
+    {
+        return $this->hasMany(SupportTicket::class);
+    }
+
     /**
      * Handover protocols linked to this asset through its assignments.
      */
@@ -116,11 +121,26 @@ class Asset extends Model
     {
         // Prefer joined aliases when present (used by table queries) to avoid extra relation queries.
         if ($this->asset_type === 'hardware') {
-            if (array_key_exists('hardware_specifications', $this->attributes)) {
-                return (string) ($this->attributes['hardware_specifications'] ?? '');
-            }
+            $hw = $this->hardware;
 
-            return (string) ($this->hardware?->specifications ?? '');
+            if ($hw) {
+                $parts = array_filter([
+                    $hw->cpu,
+                    $hw->ram,
+                    trim("{$hw->storage_capacity} {$hw->storage_type}"),
+                    $hw->gpu,
+                ]);
+
+                if (! empty($parts)) {
+                    return implode(' | ', $parts);
+                }
+
+                if (array_key_exists('hardware_specifications', $this->attributes)) {
+                    return (string) ($this->attributes['hardware_specifications'] ?? '');
+                }
+
+                return (string) ($hw->specifications ?? '');
+            }
         }
 
         if ($this->asset_type === 'software') {

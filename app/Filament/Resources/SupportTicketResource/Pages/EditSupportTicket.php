@@ -25,7 +25,7 @@ class EditSupportTicket extends EditRecord
                 'title' => __('Ticket Status Updated'),
                 'message' => __("Your support ticket has been updated by Admin to: :status", ['status' => __($this->record->status)]),
                 'actionLabel' => __('View My Tickets'),
-                'actionUrl' => url('/app/support-tickets'),
+                'actionUrl' => url('/user/support-tickets'),
                 'type' => $this->record->status === 'Completed' ? 'success' : 'info',
             ];
 

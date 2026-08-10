@@ -473,7 +473,17 @@ class HandoverResource extends Resource
                     ->icon('heroicon-m-ellipsis-vertical')
                     ->label('')
             ])
-            ->modifyQueryUsing(fn(Builder $query) => static::applyNeedsSignatureFirstSort($query)->with(['assignments.asset.hardware', 'user', 'admin', 'approvalRequest.currentStep', 'latestAccountingLog', 'accountingLogs.sender']))
+            ->modifyQueryUsing(fn(Builder $query) => static::applyNeedsSignatureFirstSort($query)->with([
+                'assignments.asset.hardware',
+                'assignments.asset.software',
+                'assignments.asset.peripherals',
+                'user',
+                'admin',
+                'transferor',
+                'approvalRequest.currentStep',
+                'latestAccountingLog',
+                'accountingLogs.sender',
+            ]))
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
                     Tables\Actions\BulkAction::make('send_to_accounting')
@@ -525,7 +535,7 @@ class HandoverResource extends Resource
                             $failed = 0;
 
                             foreach ($records as $handover) {
-                                $log = $accountingService->send(
+                                $accountingService->send(
                                     handover: $handover,
                                     recipients: $data['recipients'],
                                     note: $data['message'],
@@ -533,14 +543,12 @@ class HandoverResource extends Resource
                                     subject: $data['subject'],
                                     cc: $data['cc'] ?? null,
                                 );
-
-                                $log->status === 'sent' ? $sent++ : $failed++;
                             }
 
                             \Filament\Notifications\Notification::make()
-                                ->title($failed > 0 ? __('Accounting delivery completed with errors') : __('Sent to Accounting'))
-                                ->body(__('Sent: :sent. Failed: :failed.', ['sent' => $sent, 'failed' => $failed]))
-                                ->color($failed > 0 ? 'warning' : 'success')
+                                ->title(__('Email delivery queued'))
+                                ->body(__('Email requests for :count handovers queued for processing. The system will send them in the background.', ['count' => $records->count()]))
+                                ->info()
                                 ->send();
                         }),
                     Tables\Actions\DeleteBulkAction::make(),
@@ -674,7 +682,11 @@ class HandoverResource extends Resource
             return __('Not sent');
         }
 
-        return $latestLog->status === 'sent' ? __('Sent') : __('Failed');
+        return match ($latestLog->status) {
+            'sent' => __('Sent'),
+            'pending' => __('Queued'),
+            default => __('Failed'),
+        };
     }
 
     protected static function accountingStatusColor(Handover $record): string
@@ -685,7 +697,11 @@ class HandoverResource extends Resource
             return 'gray';
         }
 
-        return $latestLog->status === 'sent' ? 'success' : 'danger';
+        return match ($latestLog->status) {
+            'sent' => 'success',
+            'pending' => 'warning',
+            default => 'danger',
+        };
     }
 
     protected static function accountingStatusDescription(Handover $record): ?string
@@ -694,6 +710,10 @@ class HandoverResource extends Resource
 
         if (!$latestLog) {
             return $record->isFullySigned() ? __('Ready to send') : __('Waiting for signatures');
+        }
+
+        if ($latestLog->status === 'pending') {
+            return __('Processing in background...');
         }
 
         return $latestLog->created_at?->format('d/m/Y H:i');

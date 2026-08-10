@@ -87,7 +87,7 @@ class SocialiteController extends Controller
             if ($panel === 'admin' && $user->hasRole('admin')) {
                 return redirect()->to('/admin');
             } elseif ($panel === 'app' && $user->hasRole('employee')) {
-                return redirect()->to('/app');
+                return redirect()->to('/user');
             } else {
                 Auth::logout();
                 return redirect()->to("/{$panel}/login")

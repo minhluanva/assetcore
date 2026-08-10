@@ -13,7 +13,7 @@ class MyAssetsWidget extends BaseWidget
 {
     protected static ?int $sort = 1;
     protected static bool $isLazy = true;
-    protected int | string | array $columnSpan = 'full';
+    protected int|string|array $columnSpan = 'full';
 
     public function table(Table $table): Table
     {
@@ -34,7 +34,8 @@ class MyAssetsWidget extends BaseWidget
                     ->label(__('Device Name')),
                 TextColumn::make('asset.hardware.specifications')
                     ->label(__('Specifications'))
-                    ->limit(50)
+                    ->limit(30)
+                    ->tooltip(fn ($record) => $record->asset?->hardware?->specifications)
                     ->placeholder(__('N/A')),
                 TextColumn::make('start_date')
                     ->label(__('Received Date'))
@@ -44,7 +45,7 @@ class MyAssetsWidget extends BaseWidget
                 Tables\Actions\Action::make('view')
                     ->label(__('Details'))
                     ->icon('heroicon-o-eye')
-                    ->url(fn ($record) => route('filament.app.resources.assignments.index')), // Point to the list since view is redirected
+                    ->url(fn($record) => route('filament.app.resources.assignments.index')), // Point to the list since view is redirected
             ]);
     }
 }

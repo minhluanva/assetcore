@@ -228,7 +228,7 @@ class ApprovalService
                     'reason' => $reason ?? __('No reason given'),
                 ]),
                 'actionLabel' => __('View'),
-                'actionUrl'   => url('/app/handovers'),
+                'actionUrl'   => url('/user/handovers'),
                 'type'        => 'danger',
             ]))->locale(app()->getLocale()));
         } catch (\Throwable $e) {
@@ -400,7 +400,7 @@ class ApprovalService
                 $isAdminRole = ($role === 'transferor' && $model->type === 'Outbound')
                             || ($role === 'recipient'  && $model->type === 'Inbound');
 
-                return $isAdminRole ? url('/admin/handovers') : url('/app/handovers');
+                return $isAdminRole ? url('/admin/handovers') : url('/user/handovers');
             }
 
             // Managers and Internal Control users should go to the Admin portal

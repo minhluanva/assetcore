@@ -11,6 +11,10 @@ class FlexibleNotification extends Notification implements ShouldQueue
 {
     use Queueable;
 
+    public int $tries = 3;
+    public array $backoff = [30, 60, 120];
+    public int $timeout = 120;
+
     public $data;
 
     public function __construct(array $data)

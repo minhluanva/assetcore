@@ -299,43 +299,16 @@ class CommonFormComponents
                             ->placeholder(__('Search by Mã NV, name or department'))
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search) {
-                                return \App\Models\User::query()
-                                    ->where(function ($query) use ($search) {
-                                        $searchTerms = explode(' ', trim($search));
-
-                                        foreach ($searchTerms as $term) {
-                                            $term = trim($term);
-                                            if (empty($term))
-                                                continue;
-
-                                            $query->where(function ($query) use ($term) {
-                                                $query->where('manv', 'like', "%{$term}%")
-                                                    ->orWhere('name', 'like', "%{$term}%")
-                                                    ->orWhere('department', 'like', "%{$term}%");
-                                            });
-                                        }
-                                    })
-                                    ->limit(50)
+                                return \App\Models\User::searchByTerm($search)
                                     ->get()
                                     ->mapWithKeys(function ($user) {
-                                        $label = "{$user->manv} - {$user->name}";
-                                        if ($user->department) {
-                                            $label .= " ({$user->department})";
-                                        }
-                                        return [$user->manv => $label];
+                                        return [$user->manv => \App\Models\User::toSelectOption($user)];
                                     })
                                     ->toArray();
                             })
                             ->getOptionLabelUsing(function ($value) {
                                 $user = \App\Models\User::where('manv', $value)->first();
-                                if ($user) {
-                                    $label = "{$user->manv} - {$user->name}";
-                                    if ($user->department) {
-                                        $label .= " ({$user->department})";
-                                    }
-                                    return $label;
-                                }
-                                return null;
+                                return $user ? \App\Models\User::toSelectOption($user) : null;
                             })
                             ->nullable()
                             ->reactive()
@@ -387,6 +360,175 @@ class CommonFormComponents
                             ->placeholder($brandPlaceholder)
                             ->inlineLabel(),
                     ]),
+            ]);
+    }
+
+    public static function getComputerSpecsSection(): Section
+    {
+        return Section::make(__('Computer Specs (CPU, RAM, Storage, OS & Antivirus)'))
+            ->icon('heroicon-o-cpu-chip')
+            ->description(__('Detailed hardware specs and antivirus software for Laptops, Desktops, and Servers.'))
+            ->visible(function ($get, $record = null) {
+                $hardwareTypeId = $get('hardware_type');
+
+                if (!$hardwareTypeId && $record) {
+                    $hardwareTypeId = $record->hardware?->hardware_type;
+                }
+
+                if (!$hardwareTypeId) {
+                    return true;
+                }
+
+                $typeName = \Illuminate\Support\Facades\Cache::remember(
+                    "hw_type_name_{$hardwareTypeId}",
+                    300,
+                    fn () => \App\Models\HardwareType::find($hardwareTypeId)?->hardware_type
+                );
+
+                if (!$typeName) return true;
+
+                $lower = strtolower($typeName);
+
+                // Hide for non-computer devices like Monitor, Mouse, Keyboard, Printer, etc.
+                if (str_contains($lower, 'monitor') || str_contains($lower, 'màn hình') || str_contains($lower, 'screen')
+                    || str_contains($lower, 'mouse') || str_contains($lower, 'chuột')
+                    || str_contains($lower, 'keyboard') || str_contains($lower, 'bàn phím')
+                    || str_contains($lower, 'printer') || str_contains($lower, 'máy in')
+                    || str_contains($lower, 'headset') || str_contains($lower, 'tai nghe')
+                    || str_contains($lower, 'speaker') || str_contains($lower, 'loa')) {
+                    return false;
+                }
+
+                return true;
+            })
+            ->schema([
+                Grid::make(3)
+                    ->schema([
+                        TextInput::make('cpu')
+                            ->label('CPU')
+                            ->placeholder('Intel Core i7-13700K'),
+                        TextInput::make('ram')
+                            ->label('RAM')
+                            ->placeholder('16GB, 32GB...')
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, callable $set) {
+                                if ($state === null || $state === '') return;
+                                $val = trim($state);
+                                if (is_numeric($val)) {
+                                    $set('ram', "{$val}GB");
+                                }
+                            })
+                            ->dehydrateStateUsing(function ($state) {
+                                if ($state === null || $state === '') return null;
+                                $val = trim($state);
+                                return is_numeric($val) ? "{$val}GB" : $val;
+                            }),
+                        TextInput::make('gpu')
+                            ->label('GPU')
+                            ->placeholder('NVIDIA RTX 4060'),
+                    ]),
+                Grid::make(3)
+                    ->schema([
+                        TextInput::make('storage_type')
+                            ->label(__('Storage SSD'))
+                            ->placeholder('256GB, 512GB, 1TB...')
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, callable $set) {
+                                if ($state === null || $state === '') return;
+                                $val = trim($state);
+                                if (is_numeric($val)) {
+                                    $num = (float)$val;
+                                    if ($num >= 1000) {
+                                        $tb = round($num / 1000, 2);
+                                        $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                        $set('storage_type', "{$tbStr}TB");
+                                        return;
+                                    }
+                                    if ($num < 32) {
+                                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                        $set('storage_type', "{$numStr}TB");
+                                        return;
+                                    }
+                                    $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                    $set('storage_type', "{$numStr}GB");
+                                }
+                            })
+                            ->dehydrateStateUsing(function ($state) {
+                                if ($state === null || $state === '') return null;
+                                $val = trim($state);
+                                if (is_numeric($val)) {
+                                    $num = (float)$val;
+                                    if ($num >= 1000) {
+                                        $tb = round($num / 1000, 2);
+                                        $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                        return "{$tbStr}TB";
+                                    }
+                                    if ($num < 32) {
+                                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                        return "{$numStr}TB";
+                                    }
+                                    $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                    return "{$numStr}GB";
+                                }
+                                return $val;
+                            }),
+                        TextInput::make('storage_capacity')
+                            ->label(__('Storage HDD'))
+                            ->placeholder('1TB, 2TB, 500GB...')
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, callable $set) {
+                                if ($state === null || $state === '') return;
+                                $val = trim($state);
+                                if (is_numeric($val)) {
+                                    $num = (float)$val;
+                                    if ($num >= 1000) {
+                                        $tb = round($num / 1000, 2);
+                                        $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                        $set('storage_capacity', "{$tbStr}TB");
+                                        return;
+                                    }
+                                    if ($num < 32) {
+                                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                        $set('storage_capacity', "{$numStr}TB");
+                                        return;
+                                    }
+                                    $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                    $set('storage_capacity', "{$numStr}GB");
+                                }
+                            })
+                            ->dehydrateStateUsing(function ($state) {
+                                if ($state === null || $state === '') return null;
+                                $val = trim($state);
+                                if (is_numeric($val)) {
+                                    $num = (float)$val;
+                                    if ($num >= 1000) {
+                                        $tb = round($num / 1000, 2);
+                                        $tbStr = (string)(intval($tb) == $tb ? intval($tb) : $tb);
+                                        return "{$tbStr}TB";
+                                    }
+                                    if ($num < 32) {
+                                        $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                        return "{$numStr}TB";
+                                    }
+                                    $numStr = (string)(intval($num) == $num ? intval($num) : $num);
+                                    return "{$numStr}GB";
+                                }
+                                return $val;
+                            }),
+                        TextInput::make('os')
+                            ->label(__('OS'))
+                            ->placeholder('Windows 11 Pro'),
+                    ]),
+                \Filament\Forms\Components\TagsInput::make('antivirus_list')
+                    ->label(__('Antivirus Software'))
+                    ->placeholder(__('Type & Enter (e.g. ESET, Kaspersky, Windows Defender...)'))
+                    ->suggestions([
+                        'ESET',
+                        'Kaspersky',
+                    ])
+                    ->splitKeys(['Tab', 'Enter', ','])
+                    ->helperText(__('Press Enter or comma to add multiple antivirus software.'))
+                    ->columnSpanFull(),
             ]);
     }
 }

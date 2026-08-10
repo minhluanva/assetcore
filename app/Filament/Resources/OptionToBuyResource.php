@@ -54,9 +54,7 @@ class OptionToBuyResource extends Resource
                     ->getSearchResultsUsing(function (string $search) {
                         return Assignment::query()
                             ->where('id', 'like', "%{$search}%")
-                            ->orWhereHas('user', function ($q) use ($search) {
-                                $q->where('name', 'like', "%{$search}%");
-                            })
+                            ->orWhereHas('user', fn ($q) => $q->searchByTerm($search))
                             ->orWhereHas('asset', function ($q) use ($search) {
                                 $q->where('Asset_Code', 'like', "%{$search}%");
                             })
@@ -119,10 +117,7 @@ class OptionToBuyResource extends Resource
                     ->label(__('Employee'))
                     ->sortable()
                     ->searchable(query: function (Builder $query, string $search): Builder {
-                        return $query->whereHas('assignment.user', function (Builder $query) use ($search) {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('manv', 'like', "%{$search}%");
-                        });
+                        return $query->whereHas('assignment.user', fn ($q) => $q->searchByTerm($search));
                     })
                     ->getStateUsing(function (OptionToBuy $record): string {
                         $user = $record->assignment?->user;
@@ -209,13 +204,10 @@ class OptionToBuyResource extends Resource
                     ->searchable()
                     ->indicator(__('Employee'))
                     ->getSearchResultsUsing(function (string $search) {
-                        return User::query()
-                            ->where('manv', 'like', "%{$search}%")
-                            ->orWhere('name', 'like', "%{$search}%")
-                            ->limit(50)
+                        return User::searchByTerm($search)
                             ->get()
                             ->mapWithKeys(function ($user) {
-                                return [$user->manv => "{$user->manv} - {$user->name}"];
+                                return [$user->manv => User::toSelectOption($user)];
                             });
                     })
                     ->getOptionLabelUsing(fn ($value) => User::where('manv', $value)->first()?->name)

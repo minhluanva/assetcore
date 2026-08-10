@@ -104,33 +104,11 @@ class TransferAction
                 ->getSearchResultsUsing(function (string $search): array {
                     $search = trim($search);
 
-                    return User::query()
-                        ->where(function ($query) use ($search) {
-                            $terms = preg_split('/\s+/', $search) ?: [];
-
-                            foreach ($terms as $term) {
-                                $term = trim($term);
-                                if ($term === '') {
-                                    continue;
-                                }
-
-                                $query->where(function ($q) use ($term) {
-                                    $q->where('manv', 'like', "%{$term}%")
-                                        ->orWhere('name', 'like', "%{$term}%")
-                                        ->orWhere('department', 'like', "%{$term}%");
-                                });
-                            }
-                        })
-                        ->limit(50)
+                    return User::searchByTerm($search)
                         ->get()
                         ->mapWithKeys(function (User $user): array {
-                            $label = "{$user->manv} - {$user->name}";
-                            if ($user->department) {
-                                $label .= " ({$user->department})";
-                            }
-
                             // value MUST be `manv`
-                            return [$user->manv => $label];
+                            return [$user->manv => User::toSelectOption($user)];
                         })
                         ->toArray();
                 })

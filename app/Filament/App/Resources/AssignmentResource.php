@@ -72,10 +72,30 @@ class AssignmentResource extends Resource
                     ->label(__('Asset Code'))
                     ->sortable()
                     ->placeholder(__('N/A')),
+                Tables\Columns\TextColumn::make('asset.hardware.ram')
+                    ->label(__('RAM'))
+                    ->placeholder(__('N/A'))
+                    ->toggleable(isToggledHiddenByDefault: false),
+                Tables\Columns\TextColumn::make('storage')
+                    ->label(__('Storage'))
+                    ->getStateUsing(function ($record) {
+                        $cap = $record->asset?->hardware?->storage_capacity;
+                        $type = $record->asset?->hardware?->storage_type;
+                        $str = trim("{$cap} {$type}");
+                        return $str ?: null;
+                    })
+                    ->placeholder(__('N/A'))
+                    ->toggleable(isToggledHiddenByDefault: false),
+                Tables\Columns\TextColumn::make('asset.hardware.os')
+                    ->label(__('OS'))
+                    ->placeholder(__('N/A'))
+                    ->toggleable(isToggledHiddenByDefault: false),
                 Tables\Columns\TextColumn::make('asset.hardware.specifications')
                     ->label(__('Specifications'))
-                    ->sortable()
-                    ->placeholder(__('N/A')),
+                    ->limit(30)
+                    ->tooltip(fn ($record) => $record->asset?->hardware?->specifications)
+                    ->placeholder(__('N/A'))
+                    ->toggleable(isToggledHiddenByDefault: false),
                 Tables\Columns\TextColumn::make('asset.asset')
                     ->label(__('Asset'))
                     ->sortable()
@@ -91,8 +111,8 @@ class AssignmentResource extends Resource
                     ->sortable()
                     ->placeholder(__('N/A'))
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => __($state))
-                    ->color(fn (string $state): string => match ($state) {
+                    ->formatStateUsing(fn(string $state): string => __($state))
+                    ->color(fn(string $state): string => match ($state) {
                         'Active' => 'success',
                         'Pending Approval' => 'pending',
                         'Pending Return' => 'warning',
@@ -136,7 +156,7 @@ class AssignmentResource extends Resource
                     ->icon('heroicon-o-pencil-square')
                     ->color('success')
                     ->visible(true)
-                    ->hidden(fn (Assignment $record) => in_array($record->assignment_status, [1, 2, 7, 8, 9, 10, 13]))
+                    ->hidden(fn(Assignment $record) => in_array($record->assignment_status, [1, 2, 7, 8, 9, 10, 13]))
                     ->modalWidth('xl')
                     ->form([
                         \App\Forms\Components\SignaturePad::make('user_signature')
@@ -181,7 +201,7 @@ class AssignmentResource extends Resource
                             ->send();
 
                         return response()->streamDownload(
-                            fn () => print($exportService->exportToPdf($handover)),
+                            fn() => print ($exportService->exportToPdf($handover)),
                             $exportService->filename($handover),
                             ['Content-Type' => 'application/pdf']
                         );
@@ -190,13 +210,13 @@ class AssignmentResource extends Resource
                     ->label(__('Download Protocol'))
                     ->icon('heroicon-o-arrow-down-tray')
                     ->color('info')
-                    ->visible(fn (Assignment $record) => $record->handovers()->exists())
+                    ->visible(fn(Assignment $record) => $record->handovers()->exists())
                     ->action(function (Assignment $record) {
                         $handover = $record->handovers()->latest()->first();
                         $exportService = new \App\Services\HandoverExportService();
 
                         return response()->streamDownload(
-                            fn () => print($exportService->exportToPdf($handover)),
+                            fn() => print ($exportService->exportToPdf($handover)),
                             $exportService->filename($handover),
                             ['Content-Type' => 'application/pdf']
                         );
@@ -213,7 +233,8 @@ class AssignmentResource extends Resource
                     ->modalHeading(__('Transfer Asset to Another Employee'))
                     ->modalDescription(__('You will sign immediately as the party handing over. The recipient and other parties will be notified to countersign.'))
                     ->modalSubmitActionLabel(__('Transfer & Sign'))
-                    ->visible(fn (Assignment $record) =>
+                    ->visible(
+                        fn(Assignment $record) =>
                         $record->status?->assignment_status === 'Active'
                         && filled($record->asset?->Asset_Code)
                     )
@@ -249,35 +270,25 @@ class AssignmentResource extends Resource
                                 ->required()
                                 ->helperText(__('The employee who will receive this asset'))
                                 ->getSearchResultsUsing(function (string $search) use ($user): array {
-                                    return User::query()
-                                        ->where(function ($q) use ($search) {
-                                            foreach (preg_split('/\s+/', trim($search)) ?: [] as $term) {
-                                                if ($term === '') continue;
-                                                $q->where(function ($inner) use ($term) {
-                                                    $inner->where('manv', 'like', "%{$term}%")
-                                                          ->orWhere('name', 'like', "%{$term}%")
-                                                          ->orWhere('department', 'like', "%{$term}%");
-                                                });
-                                            }
-                                        })
+                                    return User::searchByTerm($search)
                                         ->where('id', '!=', $user->id)
-                                        ->limit(50)
                                         ->get()
-                                        ->mapWithKeys(fn (User $u) => [
-                                            $u->manv => "{$u->manv} – {$u->name}" . ($u->department ? " ({$u->department})" : ''),
+                                        ->mapWithKeys(fn(User $u) => [
+                                            $u->manv => User::toSelectOption($u),
                                         ])
                                         ->toArray();
                                 })
                                 ->getOptionLabelUsing(function ($value): ?string {
                                     $u = User::where('manv', (string) $value)->first();
-                                    if (!$u) return (string) $value;
+                                    if (!$u)
+                                        return (string) $value;
                                     return "{$u->manv} – {$u->name}" . ($u->department ? " ({$u->department})" : '');
                                 }),
 
                             Select::make('transfer_type')
                                 ->label(__('Transfer Type'))
                                 ->options([
-                                    'direct'   => __('Direct (A → B)'),
+                                    'direct' => __('Direct (A → B)'),
                                     'indirect' => __('Via IT Warehouse (A → Warehouse → B)'),
                                 ])
                                 ->default('direct')
@@ -292,8 +303,8 @@ class AssignmentResource extends Resource
                             Radio::make('signature_source')
                                 ->label(__('Signature method'))
                                 ->options(array_filter([
-                                    'saved'  => $user->default_signature ? __('Use saved signature') : null,
-                                    'draw'   => __('Draw directly'),
+                                    'saved' => $user->default_signature ? __('Use saved signature') : null,
+                                    'draw' => __('Draw directly'),
                                     'upload' => __('Upload from computer'),
                                 ]))
                                 ->default($user->default_signature ? 'saved' : 'draw')
@@ -302,35 +313,35 @@ class AssignmentResource extends Resource
                             \App\Forms\Components\SignaturePad::make('drawn_signature')
                                 ->label(__('Your Signature'))
                                 ->required()
-                                ->hidden(fn ($get) => $get('signature_source') !== 'draw'),
+                                ->hidden(fn($get) => $get('signature_source') !== 'draw'),
 
                             FileUpload::make('uploaded_signature')
                                 ->label(__('Upload Signature Image'))
                                 ->image()
                                 ->required()
-                                ->hidden(fn ($get) => $get('signature_source') !== 'upload'),
+                                ->hidden(fn($get) => $get('signature_source') !== 'upload'),
 
                             Toggle::make('save_as_default')
                                 ->label(__('Save as default signature'))
-                                ->hidden(fn ($get) => $get('signature_source') === 'saved'),
+                                ->hidden(fn($get) => $get('signature_source') === 'saved'),
                         ];
                     })
                     ->action(function (Assignment $record, array $data) {
                         DB::beginTransaction();
                         try {
-                            $user         = auth()->user();
-                            $targetUser   = User::where('manv', $data['employee_id'])->first();
+                            $user = auth()->user();
+                            $targetUser = User::where('manv', $data['employee_id'])->first();
                             $fromUserName = $user->name;
-                            $toUserName   = $targetUser?->name ?? __('Unknown');
-                            $reason       = $data['reason'];
+                            $toUserName = $targetUser?->name ?? __('Unknown');
+                            $reason = $data['reason'];
 
                             // ── Resolve signature ──────────────────────────────
                             if ($data['signature_source'] === 'saved') {
                                 $rawSignature = $user->default_signature;
                             } elseif ($data['signature_source'] === 'upload' && !empty($data['uploaded_signature'])) {
-                                $item  = is_array($data['uploaded_signature']) ? reset($data['uploaded_signature']) : $data['uploaded_signature'];
-                                $path  = storage_path('app/public/' . $item);
-                                $ext   = pathinfo($path, PATHINFO_EXTENSION);
+                                $item = is_array($data['uploaded_signature']) ? reset($data['uploaded_signature']) : $data['uploaded_signature'];
+                                $path = storage_path('app/public/' . $item);
+                                $ext = pathinfo($path, PATHINFO_EXTENSION);
                                 $rawSignature = 'data:image/' . $ext . ';base64,' . base64_encode(file_get_contents($path));
                             } else {
                                 $rawSignature = $data['drawn_signature'];
@@ -341,19 +352,19 @@ class AssignmentResource extends Resource
 
                             // ── Update old assignment ───────────────────────────
                             $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
-                            $activeStatus   = AssignmentStatus::findByEnglishName('Active');
+                            $activeStatus = AssignmentStatus::findByEnglishName('Active');
 
                             $record->update([
                                 'assignment_status' => $inactiveStatus->id,
-                                'end_date'          => now(),
+                                'end_date' => now(),
                             ]);
 
                             // ── Create new assignment for recipient ────────────
                             $newAssignment = Assignment::create([
-                                'asset_id'          => $record->asset_id,
-                                'employee_id'       => $data['employee_id'],
+                                'asset_id' => $record->asset_id,
+                                'employee_id' => $data['employee_id'],
                                 'assignment_status' => $activeStatus->id,
-                                'start_date'        => now()->format('Y-m-d'),
+                                'start_date' => now()->format('Y-m-d'),
                             ]);
                             StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
 
@@ -363,15 +374,15 @@ class AssignmentResource extends Resource
 
                             if ($data['transfer_type'] === 'direct') {
                                 $handover = Handover::create([
-                                    'user_id'                  => $targetUser?->id,
-                                    'transferor_id'            => $user->id,
-                                    'admin_id'                 => null,
-                                    'type'                     => 'Transfer',
-                                    'condition_notes'          => $conditionNotes,
+                                    'user_id' => $targetUser?->id,
+                                    'transferor_id' => $user->id,
+                                    'admin_id' => null,
+                                    'type' => 'Transfer',
+                                    'condition_notes' => $conditionNotes,
                                     // Employee (Transferor) signs immediately
-                                    'admin_signature'          => $signature,
-                                    'admin_signature_path'     => $signature,
-                                    'admin_signed_at'          => now(),
+                                    'admin_signature' => $signature,
+                                    'admin_signature_path' => $signature,
+                                    'admin_signed_at' => now(),
                                     'transferor_name_snapshot' => $user->name,
                                 ]);
                                 $handover->assignments()->attach([$newAssignment->id]);
@@ -381,14 +392,14 @@ class AssignmentResource extends Resource
                             } else {
                                 // Indirect – two handovers: Inbound + Outbound
                                 $inbound = Handover::create([
-                                    'user_id'                  => null,
-                                    'transferor_id'            => $user->id,
-                                    'admin_id'                 => null,
-                                    'type'                     => 'Inbound',
-                                    'condition_notes'          => "Thu hồi từ {$fromUserName}. Lý do: {$reason}",
-                                    'admin_signature'          => $signature,
-                                    'admin_signature_path'     => $signature,
-                                    'admin_signed_at'          => now(),
+                                    'user_id' => null,
+                                    'transferor_id' => $user->id,
+                                    'admin_id' => null,
+                                    'type' => 'Inbound',
+                                    'condition_notes' => "Thu hồi từ {$fromUserName}. Lý do: {$reason}",
+                                    'admin_signature' => $signature,
+                                    'admin_signature_path' => $signature,
+                                    'admin_signed_at' => now(),
                                     'transferor_name_snapshot' => $user->name,
                                 ]);
                                 $inbound->assignments()->attach([$record->id]);
@@ -396,10 +407,10 @@ class AssignmentResource extends Resource
                                 app(\App\Services\ApprovalService::class)->approve($inbound, $user, ['signature' => $signature]);
 
                                 Handover::create([
-                                    'user_id'         => $targetUser?->id,
-                                    'transferor_id'   => $user->id,
-                                    'admin_id'        => null,
-                                    'type'            => 'Outbound',
+                                    'user_id' => $targetUser?->id,
+                                    'transferor_id' => $user->id,
+                                    'admin_id' => null,
+                                    'type' => 'Outbound',
                                     'condition_notes' => "Bàn giao cho {$toUserName}. Lý do: {$reason}",
                                 ])->assignments()->attach([$newAssignment->id]);
                                 // Outbound handover will be initiated separately by IT
@@ -435,7 +446,8 @@ class AssignmentResource extends Resource
                     ->modalHeading(__('Return Asset to IT'))
                     ->modalDescription(__('You will sign immediately as the party handing back. IT will confirm receipt on their end.'))
                     ->modalSubmitActionLabel(__('Return & Sign'))
-                    ->visible(fn (Assignment $record) =>
+                    ->visible(
+                        fn(Assignment $record) =>
                         $record->status?->assignment_status === 'Active'
                     )
                     ->form(function (Assignment $record) {
@@ -462,8 +474,8 @@ class AssignmentResource extends Resource
                             Radio::make('signature_source')
                                 ->label(__('Signature method'))
                                 ->options(array_filter([
-                                    'saved'  => $user->default_signature ? __('Use saved signature') : null,
-                                    'draw'   => __('Draw directly'),
+                                    'saved' => $user->default_signature ? __('Use saved signature') : null,
+                                    'draw' => __('Draw directly'),
                                     'upload' => __('Upload from computer'),
                                 ]))
                                 ->default($user->default_signature ? 'saved' : 'draw')
@@ -472,33 +484,33 @@ class AssignmentResource extends Resource
                             \App\Forms\Components\SignaturePad::make('drawn_signature')
                                 ->label(__('Your Signature'))
                                 ->required()
-                                ->hidden(fn ($get) => $get('signature_source') !== 'draw'),
+                                ->hidden(fn($get) => $get('signature_source') !== 'draw'),
 
                             FileUpload::make('uploaded_signature')
                                 ->label(__('Upload Signature Image'))
                                 ->image()
                                 ->required()
-                                ->hidden(fn ($get) => $get('signature_source') !== 'upload'),
+                                ->hidden(fn($get) => $get('signature_source') !== 'upload'),
 
                             Toggle::make('save_as_default')
                                 ->label(__('Save as default signature'))
-                                ->hidden(fn ($get) => $get('signature_source') === 'saved'),
+                                ->hidden(fn($get) => $get('signature_source') === 'saved'),
                         ];
                     })
                     ->action(function (Assignment $record, array $data) {
                         DB::beginTransaction();
                         try {
-                            $user         = auth()->user();
+                            $user = auth()->user();
                             $fromUserName = $user->name;
-                            $reason       = $data['reason'];
+                            $reason = $data['reason'];
 
                             // ── Resolve signature ──────────────────────────────
                             if ($data['signature_source'] === 'saved') {
                                 $rawSignature = $user->default_signature;
                             } elseif ($data['signature_source'] === 'upload' && !empty($data['uploaded_signature'])) {
-                                $item  = is_array($data['uploaded_signature']) ? reset($data['uploaded_signature']) : $data['uploaded_signature'];
-                                $path  = storage_path('app/public/' . $item);
-                                $ext   = pathinfo($path, PATHINFO_EXTENSION);
+                                $item = is_array($data['uploaded_signature']) ? reset($data['uploaded_signature']) : $data['uploaded_signature'];
+                                $path = storage_path('app/public/' . $item);
+                                $ext = pathinfo($path, PATHINFO_EXTENSION);
                                 $rawSignature = 'data:image/' . $ext . ';base64,' . base64_encode(file_get_contents($path));
                             } else {
                                 $rawSignature = $data['drawn_signature'];
@@ -512,30 +524,30 @@ class AssignmentResource extends Resource
 
                             $record->update([
                                 'assignment_status' => $inactiveStatus->id,
-                                'end_date'          => now(),
+                                'end_date' => now(),
                             ]);
 
                             // ── Create empty warehouse assignment placeholder ───
                             $newAssignment = Assignment::create([
-                                'asset_id'          => $record->asset_id,
-                                'employee_id'       => null,
+                                'asset_id' => $record->asset_id,
+                                'employee_id' => null,
                                 'assignment_status' => $inactiveStatus->id,
-                                'start_date'        => now()->format('Y-m-d'),
-                                'remarks'           => __('Returned to IT Warehouse'),
+                                'start_date' => now()->format('Y-m-d'),
+                                'remarks' => __('Returned to IT Warehouse'),
                             ]);
                             StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
 
                             // ── Create Inbound Handover with employee's signature ─
                             $handover = Handover::create([
-                                'user_id'                  => null,
-                                'transferor_id'            => $user->id,
-                                'admin_id'                 => null,
-                                'type'                     => 'Inbound',
-                                'condition_notes'          => "Trả về kho IT từ {$fromUserName}. Lý do: {$reason}",
+                                'user_id' => null,
+                                'transferor_id' => $user->id,
+                                'admin_id' => null,
+                                'type' => 'Inbound',
+                                'condition_notes' => "Trả về kho IT từ {$fromUserName}. Lý do: {$reason}",
                                 // Employee signs as Transferor (stored in admin_signature slot, consistent with existing sign logic)
-                                'admin_signature'          => $signature,
-                                'admin_signature_path'     => $signature,
-                                'admin_signed_at'          => now(),
+                                'admin_signature' => $signature,
+                                'admin_signature_path' => $signature,
+                                'admin_signed_at' => now(),
                                 'transferor_name_snapshot' => $user->name,
                             ]);
                             $handover->assignments()->attach([$record->id]);
@@ -562,7 +574,7 @@ class AssignmentResource extends Resource
                     }),
             ])
 
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['asset.hardware', 'status']))
+            ->modifyQueryUsing(fn(Builder $query) => $query->with(['asset.hardware', 'status']))
             ->bulkActions([
                 //
             ])

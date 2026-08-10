@@ -73,7 +73,70 @@ class User extends Authenticatable implements FilamentUser
 
         return true;
     }
+
+    /**
+     * Tập trung logic tìm kiếm nhân viên về 1 nơi duy nhất.
+     * Hỗ trợ tìm theo nhiều từ (multi-word): mỗi từ phải khớp ít nhất 1 trong các trường.
+     * Khi cần thêm trường mới (email, mã phòng ban...), chỉ cần sửa method này.
+     *
+     * @param  string  $search  Chuỗi tìm kiếm (có thể chứa khoảng trắng)
+     * @param  int     $limit   Giới hạn số kết quả trả về
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    /**
+     * Scope Eloquent query tìm kiếm nhân viên theo từ khóa.
+     * Dùng trực tiếp trong Query Builder hoặc trong relationship (whereHas).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  string  $search
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public function scopeSearchByTerm(\Illuminate\Database\Eloquent\Builder $query, string $search): \Illuminate\Database\Eloquent\Builder
+    {
+        $search = trim($search);
+        if ($search === '') {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($search) {
+            $terms = preg_split('/\s+/', $search) ?: [];
+            foreach ($terms as $term) {
+                $term = trim($term);
+                if ($term === '') {
+                    continue;
+                }
+                $q->where(function ($inner) use ($term) {
+                    $inner->where('manv', 'like', "%{$term}%")
+                        ->orWhere('name', 'like', "%{$term}%")
+                        ->orWhere('department', 'like', "%{$term}%");
+                });
+            }
+        });
+    }
+
+    /**
+     * Static method tiện ích cho Select Search dropdown (có limit 50).
+     */
+    public static function searchByTerm(string $search, int $limit = 50): \Illuminate\Database\Eloquent\Builder
+    {
+        return static::query()->searchByTerm($search)->limit($limit);
+    }
+
+    /**
+     * Format một User thành option label chuẩn cho Filament Select.
+     * Dạng: "MNV - Họ Tên (Phòng ban)"
+     */
+    public static function toSelectOption(self $user): string
+    {
+        $label = "{$user->manv} - {$user->name}";
+        if ($user->department) {
+            $label .= " ({$user->department})";
+        }
+
+        return $label;
+    }
 }
+
     // public function roles()
     // {
     //     return $this->belongsToMany(Role::class, 'user_roles');

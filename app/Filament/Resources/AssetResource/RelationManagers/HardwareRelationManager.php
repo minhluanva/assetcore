@@ -30,6 +30,17 @@ class HardwareRelationManager extends RelationManager
         return $ownerRecord->asset_type === 'software';
     }
 
+    /**
+     * Bảng AssetStatus rất nhỏ và ít đổi, nên load 1 lần cho cả bảng
+     * thay vì AssetStatus::find() lặp lại cho mỗi dòng (N+1).
+     */
+    protected static ?\Illuminate\Support\Collection $assetStatuses = null;
+
+    protected static function assetStatuses(): \Illuminate\Support\Collection
+    {
+        return static::$assetStatuses ??= AssetStatus::pluck('asset_status', 'id');
+    }
+
     public function table(Table $table): Table
     {
         return $table
@@ -54,10 +65,7 @@ class HardwareRelationManager extends RelationManager
                     ->label(__('Asset Status'))
                     ->sortable()
                     ->searchable()
-                    ->getStateUsing(function (Hardware $record): string {
-                        $assetStatus = AssetStatus::find($record->asset->asset_status);
-                        return $assetStatus ? $assetStatus->asset_status : __('N/A');
-                    })
+                    ->getStateUsing(fn (Hardware $record): string => static::assetStatuses()->get($record->asset->asset_status) ?? __('N/A'))
                     ->copyable()
                     ->copyMessage(__('Copied!'))
                     ->tooltip(__('Click to copy'))

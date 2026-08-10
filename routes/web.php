@@ -31,6 +31,22 @@ Route::get('/export/employee-report', [ExportController::class, 'exportEmployeeR
     ->middleware(['auth', 'verified'])
     ->name('export.employee-report');
 
+Route::get('/export/wifi-ap-template', [ExportController::class, 'exportWifiApTemplate'])
+    ->middleware(['auth'])
+    ->name('export.wifi-ap-template');
+
+Route::get('/export/camera-template', [ExportController::class, 'exportCameraTemplate'])
+    ->middleware(['auth'])
+    ->name('export.camera-template');
+
+Route::get('/export/printer-template', [ExportController::class, 'exportPrinterTemplate'])
+    ->middleware(['auth'])
+    ->name('export.printer-template');
+
+Route::get('/export/projector-template', [ExportController::class, 'exportProjectorTemplate'])
+    ->middleware(['auth'])
+    ->name('export.projector-template');
+
 Route::get('/handovers/{handover}/preview', [ExportController::class, 'previewHandoverPdf'])
     ->middleware(['auth'])
     ->name('handovers.preview');
@@ -49,11 +65,11 @@ Route::get('/admin/auth/{provider}/callback', [SocialiteController::class, 'call
     ->name('admin.socialite.callback');
 
 // Employee panel Socialite auth routes
-Route::get('/app/auth/{provider}/redirect', [SocialiteController::class, 'redirect'])
+Route::get('/user/auth/{provider}/redirect', [SocialiteController::class, 'redirect'])
     ->name('app.socialite.redirect')
     ->defaults('panel', 'app');
 
-Route::get('/app/auth/{provider}/callback', [SocialiteController::class, 'callback'])
+Route::get('/user/auth/{provider}/callback', [SocialiteController::class, 'callback'])
     ->name('app.socialite.callback');
 Route::get('/ping-test', function () {
     return response('pong at ' . microtime(true));

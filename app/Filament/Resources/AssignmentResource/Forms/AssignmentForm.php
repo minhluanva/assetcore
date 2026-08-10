@@ -57,41 +57,17 @@ class AssignmentForm
                             ->placeholder(__('Search by Mã NV, name or department'))
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search) {
-                                return User::query()
-                                    ->where(function ($query) use ($search) {
-                                        $searchTerms = explode(' ', $search);
-
-                                        foreach ($searchTerms as $term) {
-                                            $query->where(function ($query) use ($term) {
-                                                $query->where('manv', 'like', "%{$term}%")
-                                                    ->orWhere('name', 'like', "%{$term}%")
-                                                    ->orWhere('department', 'like', "%{$term}%");
-                                            });
-                                        }
-                                    })
-                                    ->limit(50)
+                                return User::searchByTerm($search)
                                     ->get()
-                                    ->filter() // Remove any null values
+                                    ->filter()
                                     ->mapWithKeys(function ($user) {
-                                        $label = "{$user->manv} - {$user->name}";
-                                        if ($user->department) {
-                                            $label .= " ({$user->department})";
-                                        }
-                                        return [$user->manv => $label];
+                                        return [$user->manv => User::toSelectOption($user)];
                                     })
                                     ->toArray();
                             })
                             ->getOptionLabelUsing(function ($value) {
-                                // Add more robust error checking
                                 $user = \App\Models\User::where('manv', $value)->first();
-                                if ($user) {
-                                    $label = "{$user->manv} - {$user->name}";
-                                    if ($user->department) {
-                                        $label .= " ({$user->department})";
-                                    }
-                                    return $label;
-                                }
-                                return null;
+                                return $user ? User::toSelectOption($user) : null;
                             })
                             ->required()
                             ->inlineLabel(),

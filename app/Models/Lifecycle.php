@@ -247,6 +247,59 @@ class Lifecycle extends Model
         }
     }
 
+    public static function getStatusSqlString(string $lifecycleAlias = 'lifecycles', string $assetAlias = 'assets'): string
+    {
+        return "
+            CASE
+                -- Missing asset
+                WHEN {$assetAlias}.id IS NULL THEN 'Unknown'
+
+                -- ── SOFTWARE ──
+                WHEN {$assetAlias}.asset_type = 'software' THEN
+                    CASE
+                        WHEN _lt.license_type IS NULL THEN 'Unknown'
+                        WHEN _lt.license_type IN ('One-Time','Open Source','License Leasing','Pay As You Go') THEN 'Active'
+                        WHEN _lt.license_type IN ('Monthly Subscription','Annual Subscription') THEN
+                            CASE
+                                WHEN {$lifecycleAlias}.retirement_date IS NULL THEN 'Unknown'
+                                WHEN {$lifecycleAlias}.retirement_date <= NOW() THEN 'Expired'
+                                WHEN DATEDIFF({$lifecycleAlias}.retirement_date, NOW()) <= 14 THEN 'Renewal Due'
+                                ELSE 'Active'
+                            END
+                        ELSE 'Unknown'
+                    END
+
+                -- ── HARDWARE / PERIPHERALS ──
+                WHEN {$assetAlias}.asset_type IN ('hardware','peripherals') THEN
+                    CASE
+                        WHEN {$lifecycleAlias}.acquisition_date IS NULL
+                          OR {$lifecycleAlias}.retirement_date IS NULL THEN 'Lifecycle Status Unknown'
+                        WHEN {$lifecycleAlias}.retirement_date <= NOW() THEN 'End of Life (EOL)'
+                        WHEN DATEDIFF({$lifecycleAlias}.retirement_date, NOW()) <= 14 THEN 'Nearing Retirement'
+                        ELSE 'Active'
+                    END
+
+                ELSE 'Unknown'
+            END
+        ";
+    }
+
+    public static function getStatusSqlExpression(string $lifecycleAlias = 'lifecycles', string $assetAlias = 'assets', string $asColumn = 'lifecycle_status_sql'): \Illuminate\Database\Query\Expression
+    {
+        return \Illuminate\Support\Facades\DB::raw(static::getStatusSqlString($lifecycleAlias, $assetAlias) . " as {$asColumn}");
+    }
+
+    /**
+     * Apply the required LEFT JOINs for getStatusSqlExpression() to a query builder.
+     * Safe to call multiple times — uses LEFT JOIN so missing rows just produce NULLs.
+     */
+    public static function applyStatusJoins(\Illuminate\Database\Eloquent\Builder $query, string $assetAlias = 'assets'): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query
+            ->leftJoin('software as _sw', '_sw.asset_id', '=', "{$assetAlias}.id")
+            ->leftJoin('license_types as _lt', '_lt.id', '=', '_sw.license_type');
+    }
+
     // Add a static method to get all available lifecycle statuses
     public static function getLifecycleStatusOptions(): array
     {

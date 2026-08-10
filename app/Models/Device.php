@@ -11,6 +11,7 @@ class Device extends Model
     use HasFactory;
 
     protected $fillable = [
+        'location_id',
         'rack_id',
         'device_type_id',
         'device_name',
@@ -26,6 +27,11 @@ class Device extends Model
         'warranty_expiration',
         'notes',
     ];
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(DeviceLocation::class, 'location_id');
+    }
 
     public function rack(): BelongsTo
     {
