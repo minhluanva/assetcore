@@ -1,0 +1,170 @@
+[
+    {
+        "text": "=====================================================",
+        "images": []
+    },
+    {
+        "text": "HƯỚNG DẪN SỬ DỤNG HỆ THỐNG QUẢN LÝ TÀI SẢN (ASSETCORE)",
+        "images": []
+    },
+    {
+        "text": "=====================================================",
+        "images": []
+    },
+    {
+        "text": "I. GIỚI THIỆU CHUNG",
+        "images": []
+    },
+    {
+        "text": "Trang web giúp cán bộ nhân viên quản lý danh sách tài sản\/thiết bị cá nhân được công ty cấp phát, ký biên bản bàn giao, tạo yêu cầu hỗ trợ kỹ thuật và đăng ký nhận vật tư tiêu hao.",
+        "images": []
+    },
+    {
+        "text": "II. ĐĂNG NHẬP HỆ THỐNG",
+        "images": []
+    },
+    {
+        "text": "- Truy cập địa chỉ: http:\/\/assetcore.its\/user\/login",
+        "images": []
+    },
+    {
+        "text": "- Đăng nhập bằng tài khoản Domain công ty (Mật khẩu dùng chung với tài khoản đăng nhập máy tính).",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image1.png"
+        ]
+    },
+    {
+        "text": "III. CÁC CHỨC NĂNG CHÍNH",
+        "images": []
+    },
+    {
+        "text": "1. Bảng điều khiển (Dashboard)",
+        "images": []
+    },
+    {
+        "text": "- Xem tổng quan các tài sản đang sử dụng, biên bản chờ xác nhận, yêu cầu vật tư đang chờ duyệt.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image2.png"
+        ]
+    },
+    {
+        "text": "2. Quản lý tài sản đang cầm (Assets in Use)",
+        "images": []
+    },
+    {
+        "text": "- Danh sách thiết bị bạn đang quản lý.",
+        "images": []
+    },
+    {
+        "text": "- Các thao tác: View (Xem chi tiết), Transfer Asset (Luân chuyển), Return Asset (Trả tài sản).",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image3.png"
+        ]
+    },
+    {
+        "text": "3. Biên bản bàn giao (My Handovers)",
+        "images": []
+    },
+    {
+        "text": "- Quản lý các phiếu bàn giao thiết bị.",
+        "images": []
+    },
+    {
+        "text": "- Ký xác nhận trực tiếp trên hệ thống.",
+        "images": []
+    },
+    {
+        "text": "- Export PDF: Xuất file biên bản bàn giao chính thức có đầy đủ chữ ký.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image4.png"
+        ]
+    },
+    {
+        "text": "",
+        "images": [
+            "image5.png"
+        ]
+    },
+    {
+        "text": "4. Phiếu hỗ trợ kỹ thuật (Support Tickets)",
+        "images": []
+    },
+    {
+        "text": "- Khi bộ phận IT sửa chữa, nâng cấp linh kiện hoặc xử lý sự cố thiết bị sẽ gửi lại phiếu hỗ trợ tại đây.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image6.png"
+        ]
+    },
+    {
+        "text": "5. Yêu cầu cấp phát vật tư (Supply Requests)",
+        "images": []
+    },
+    {
+        "text": "- Bước 1: Nhấn \"New Supply Request\" ở góc phải.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image7.png"
+        ]
+    },
+    {
+        "text": "- Bước 2: Chọn danh mục vật tư (Category) -> Next.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image8.png"
+        ]
+    },
+    {
+        "text": "- Bước 3: Chọn vật tư & nhập số lượng -> Next.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image9.png"
+        ]
+    },
+    {
+        "text": "- Bước 4: Kiểm tra thông tin, nhập ghi chú (nếu có) -> Bấm \"Create\" để gửi yêu cầu.",
+        "images": []
+    },
+    {
+        "text": "",
+        "images": [
+            "image10.png"
+        ]
+    },
+    {
+        "text": "IV. THÔNG TIN HỖ TRỢ",
+        "images": []
+    },
+    {
+        "text": "- Mọi thắc mắc hoặc sự cố về tài khoản, vui lòng liên hệ Bộ phận IT.",
+        "images": []
+    }
+]

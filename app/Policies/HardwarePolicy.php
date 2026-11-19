@@ -1,0 +1,116 @@
+<?php
+
+namespace App\Policies;
+
+use App\Models\User;
+use App\Models\Hardware;
+use Illuminate\Auth\Access\HandlesAuthorization;
+
+class HardwarePolicy
+{
+    use HandlesAuthorization;
+
+    /**
+     * Determine whether the user can view any models.
+     */
+    public function viewAny(User $user): bool
+    {
+        return $user->can('view_any_hardware');
+    }
+
+    /**
+     * Determine whether the user can view the model.
+     */
+    public function view(User $user, Hardware $hardware): bool
+    {
+        return $user->can('view_hardware');
+    }
+
+    /**
+     * Determine whether the user can create models.
+     */
+    public function create(User $user): bool
+    {
+        return $user->can('create_hardware');
+    }
+
+    /**
+     * Determine whether the user can update the model.
+     */
+    public function update(User $user, Hardware $hardware): bool
+    {
+        return $user->can('update_hardware');
+    }
+
+    /**
+     * Determine whether the user can delete the model.
+     */
+    public function delete(User $user, Hardware $hardware): bool
+    {
+        return $user->can('delete_hardware');
+    }
+
+    /**
+     * Determine whether the user can bulk delete.
+     */
+    public function deleteAny(User $user): bool
+    {
+        return $user->can('delete_any_hardware');
+    }
+
+    /**
+     * Determine whether the user can permanently delete.
+     */
+    public function forceDelete(User $user, Hardware $hardware): bool
+    {
+        return $user->can('force_delete_hardware');
+    }
+
+    /**
+     * Determine whether the user can permanently bulk delete.
+     */
+    public function forceDeleteAny(User $user): bool
+    {
+        return $user->can('force_delete_any_hardware');
+    }
+
+    /**
+     * Determine whether the user can restore.
+     */
+    public function restore(User $user, Hardware $hardware): bool
+    {
+        return $user->can('restore_hardware');
+    }
+
+    /**
+     * Determine whether the user can bulk restore.
+     */
+    public function restoreAny(User $user): bool
+    {
+        return $user->can('restore_any_hardware');
+    }
+
+    /**
+     * Determine whether the user can replicate.
+     */
+    public function replicate(User $user, Hardware $hardware): bool
+    {
+        return $user->can('replicate_hardware');
+    }
+
+    /**
+     * Determine whether the user can reorder.
+     */
+    public function reorder(User $user): bool
+    {
+        return $user->can('reorder_hardware');
+    }
+
+    /**
+     * Determine whether the user can view BitLocker Recovery Key.
+     */
+    public function viewBitlockerKey(User $user): bool
+    {
+        return $user->can('view_bitlocker_key_hardware') || $user->hasRole('super_admin') || $user->hasRole('Admin');
+    }
+}

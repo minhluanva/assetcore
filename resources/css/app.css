@@ -1,0 +1,303 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+@tailwind variants;
+
+body {
+    font-family: "Segoe UI Semibold", "Segoe UI", -apple-system, BlinkMacSystemFont, "Roboto", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 500;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* Enhance text contrast and boldness across tables, forms, and navigation */
+.fi-ta-cell,
+.fi-ta-header-cell,
+.fi-form-field-label,
+.fi-sidebar-item-label,
+.fi-btn-label {
+    font-weight: 500 !important;
+}
+
+/* Background image for the login page */
+.fi-simple-layout {
+    background-image: url("/images/background_login.webp");
+    background-size: cover; /* Adjusts image to cover entire viewport */
+    background-position: center; /* Centers the image */
+    background-repeat: no-repeat; /* Prevents tiling */
+}
+
+/* Filament custom styles */
+.fi-sidebar {
+    @apply bg-white ring-1 ring-gray-900/15 z-30 shadow-2xl !important;
+}
+
+.dark .fi-sidebar {
+    @apply bg-gray-900 ring-1 dark:ring-white/5 z-50 !important;
+}
+
+.fi-sidebar-header {
+    @apply bg-white ring-1 ring-gray-950/10 -z-10 shadow-sm !important;
+}
+
+.fi-sidebar-header .fi-icon-btn .fi-icon-btn-icon {
+    @apply text-blue-500 !important;
+}
+
+.fi-icon-btn .fi-icon-btn-icon {
+    @apply text-blue-500 !important;
+}
+
+/* .fi-active .fi-sidebar-item-active .fi-sidebar-item-button {
+    @apply bg-gradient-to-r from-cyan-500 to-blue-500 border border-cyan-400 hover:from-cyan-400 hover:to-blue-400 !important;
+} */
+
+/* .fi-sidebar-sub-group-items .fi-sidebar-item .fi-sidebar-item-button {
+    @apply bg-transparent text-black !important;
+} */
+
+/* Active buttons in sidebar navigation - Vibrant cyan-to-blue gradient */
+.fi-sidebar-item.fi-active > .fi-sidebar-item-button,
+.fi-sidebar-item-active > .fi-sidebar-item-button,
+.fi-sidebar-item-button.fi-active {
+    @apply bg-gradient-to-r from-cyan-500 to-blue-500 border border-cyan-400 font-semibold text-white shadow-sm hover:from-cyan-400 hover:to-blue-400 !important;
+}
+
+.fi-sidebar-item.fi-active .fi-sidebar-item-icon,
+.fi-sidebar-item-active .fi-sidebar-item-icon {
+    @apply text-white !important;
+}
+
+.fi-sidebar-item.fi-active .fi-sidebar-item-label,
+.fi-sidebar-item-active .fi-sidebar-item-label {
+    @apply text-white !important;
+}
+
+.fi-sidebar-group-label {
+    @apply text-gray-700 dark:text-gray-400 !important;
+}
+
+.fi-sidebar-item-label {
+    @apply text-gray-900 dark:text-white !important;
+}
+
+.fi-header .fi-btn {
+    @apply bg-gradient-to-r from-cyan-500 to-blue-500 border border-cyan-400 hover:from-cyan-400 hover:to-blue-400 !important;
+}
+
+.dark .fi-sidebar-header {
+    @apply bg-gray-900 ring-1 dark:ring-gray-50/5 -z-10 shadow-none !important;
+}
+
+.dark .fi-sidebar-nav {
+    @apply bg-gray-900 -z-10 ring-1 dark:ring-gray-50/5 !important;
+}
+
+.fi-sidebar-nav::-webkit-scrollbar {
+    width: 1px;
+}
+
+.fi-sidebar-nav::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.fi-sidebar-nav::-webkit-scrollbar-thumb {
+    background-color: rgba(155, 155, 155, 0.5);
+    border-radius: 3px;
+    border: transparent;
+}
+
+.fi-sidebar-nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(155, 155, 155, 0.5) transparent;
+    scrollbar-gutter: auto !important;
+}
+
+.fi-ta-content::-webkit-scrollbar {
+    width: 2px;
+}
+
+.fi-ta-content::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.fi-ta-content::-webkit-scrollbar-thumb {
+    background-color: rgba(155, 155, 155, 0.5);
+    border-radius: 3px;
+    border: transparent;
+}
+
+.fi-ta-content {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(155, 155, 155, 0.5) transparent;
+    scrollbar-gutter: auto !important;
+}
+
+/* Premium Enhancements */
+.fi-btn {
+    @apply transition-all duration-200 transform-gpu !important;
+}
+
+.fi-btn:hover {
+    @apply -translate-y-0.5 shadow-lg brightness-110 !important;
+}
+
+.fi-ta-record {
+    @apply transition-colors duration-150 !important;
+}
+
+.fi-section {
+    @apply transition-all duration-300 !important;
+}
+
+.fi-section:hover {
+    @apply shadow-xl ring-1 ring-blue-500/10 !important;
+}
+
+/* Smooth Chart Entry */
+.fi-wi-chart-widget {
+    animation: fadeIn 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* Stock Management module navigation */
+.fi-stock-module-page .fi-header {
+    @apply hidden;
+}
+
+.stock-module-header {
+    @apply mx-auto mb-2 w-full max-w-4xl px-1;
+}
+
+.stock-module-header__intro {
+    @apply mb-5 text-center;
+}
+
+.stock-module-header__title {
+    @apply text-xl font-bold tracking-tight text-gray-900 dark:text-white;
+}
+
+.stock-module-header__hint {
+    @apply mt-1.5 text-sm text-gray-500 dark:text-gray-400;
+}
+
+.stock-module-header__tabs-row {
+    @apply flex justify-center;
+}
+
+.stock-module-header__actions {
+    @apply mt-3 flex w-full justify-end;
+}
+
+.stock-module-header__actions .fi-ac {
+    @apply flex-wrap justify-end gap-2;
+}
+
+.stock-module-header__period-nav {
+    @apply mt-4 flex justify-center;
+}
+
+/* Main segment: Stock In | Inventory | Stock Out */
+.stock-segment {
+    @apply inline-grid w-full max-w-xl grid-cols-3 gap-1 rounded-2xl bg-gray-100/90 p-1.5 ring-1 ring-gray-200/80 dark:bg-gray-800/80 dark:ring-white/10;
+}
+
+.stock-segment__item {
+    @apply flex flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-center text-sm font-semibold text-gray-500 no-underline transition-all duration-200 ease-out dark:text-gray-400;
+}
+
+.stock-segment__item:hover:not(.stock-segment__item--active) {
+    @apply bg-white/60 text-gray-700 dark:bg-white/5 dark:text-gray-200;
+}
+
+.stock-segment__item--active {
+    @apply bg-white text-primary-600 shadow-md shadow-primary-500/10 ring-1 ring-primary-500/20 dark:bg-gray-900 dark:text-primary-400 dark:ring-primary-400/30;
+}
+
+.stock-segment__icon {
+    @apply h-3.5 w-3.5 shrink-0 opacity-70;
+}
+
+.stock-segment__item--active .stock-segment__icon {
+    @apply opacity-90;
+}
+
+@media (min-width: 640px) {
+    .stock-segment__item {
+        @apply gap-2 px-4 py-2;
+    }
+}
+
+/* Period chips: years / months */
+.stock-period {
+    @apply w-full max-w-4xl;
+}
+
+.stock-period__track {
+    @apply flex flex-wrap items-center justify-center gap-2 px-1;
+}
+
+.stock-period__chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-gray-200/90 bg-white px-3.5 py-1.5 text-xs font-medium text-gray-600 no-underline shadow-sm transition-all duration-200 dark:border-white/10 dark:bg-gray-900 dark:text-gray-300;
+}
+
+.stock-period__chip:hover:not(.stock-period__chip--active) {
+    @apply border-primary-200 bg-primary-50/50 text-primary-700 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-primary-300;
+}
+
+.stock-period__chip--active {
+    @apply border-primary-500 bg-primary-600 text-white shadow-md shadow-primary-500/25 dark:border-primary-400 dark:bg-primary-500;
+}
+
+.stock-period__chip--back {
+    @apply border-dashed bg-gray-50 text-gray-500 dark:bg-gray-800/60 dark:text-gray-400;
+}
+
+.stock-period__chip--back:hover:not(.stock-period__chip--active) {
+    @apply border-gray-300 bg-gray-100 text-gray-700 dark:border-white/20 dark:bg-gray-800 dark:text-gray-200;
+}
+
+.stock-period__back-icon {
+    @apply h-3 w-3 shrink-0;
+}
+
+.stock-period__badge {
+    @apply inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold leading-none text-gray-600 dark:bg-white/10 dark:text-gray-300;
+}
+
+.stock-period__chip--active .stock-period__badge {
+    @apply bg-white/25 text-white;
+}
+
+@media (max-width: 639px) {
+    .stock-period__track {
+        @apply flex-nowrap justify-start overflow-x-auto pb-1;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
+    }
+
+    .stock-period__chip {
+        @apply shrink-0;
+    }
+}
+
+/* Rounded avatars for modern look */
+.fi-ta-image-column img {
+    @apply shadow-sm ring-1 ring-gray-900/5 !important;
+}
+
+/* Custom Livewire Navigation Progress Bar */
+.livewire-navigate-progress {
+    background-color: #2563eb !important; /* Blue 600 */
+    height: 3px !important;
+    box-shadow: 0 0 8px rgba(37, 99, 235, 0.6) !important;
+}
+
+/* Custom styles for tables when deferred loading */
+.fi-ta-content.animate-pulse {
+    animation-duration: 1.2s !important;
+}
