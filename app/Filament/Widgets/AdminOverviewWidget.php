@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Cache;
 
 class AdminOverviewWidget extends BaseWidget
 {
-    protected static bool $isLazy = true;
+    protected static bool $isLazy = false;
 
     protected static ?int $sort = 1;
     

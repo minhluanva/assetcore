@@ -529,34 +529,43 @@ class CommonFormComponents
                     ->splitKeys(['Tab', 'Enter', ','])
                     ->helperText(__('Press Enter or comma to add multiple antivirus software.'))
                     ->columnSpanFull(),
-                Grid::make(4)
+                \Filament\Forms\Components\Fieldset::make('BitLocker')
+                    ->columns(3)
                     ->schema([
                         Select::make('bitlocker_status')
                             ->label(__('BitLocker Status'))
                             ->options([
                                 'enabled' => __('Enabled'),
                                 'disabled' => __('Disabled'),
+                                'not_applicable' => __('Not Required'),
                             ])
                             ->default('disabled')
-                            ->native(false),
-                        TextInput::make('bitlocker_key_id')
-                            ->label(__('BitLocker Key ID'))
-                            ->placeholder('e.g. {1A2B3C4D-5E6F...}'),
-                        TextInput::make('bitlocker_recovery_key')
-                            ->label(__('BitLocker Recovery Key'))
-                            ->placeholder(__('48-digit recovery key'))
-                            ->password()
-                            ->revealable()
-                            ->disabled(fn () => !auth()->user()?->can('viewBitlockerKey', \App\Models\Hardware::class) && !auth()->user()?->hasRole('super_admin')),
+                            ->live()
+                            ->native(false)
+                            ->afterStateUpdated(function ($state, \Filament\Forms\Set $set, \Filament\Forms\Get $get) {
+                                if ($state === 'enabled' && empty($get('bitlocker_drives'))) {
+                                    $set('bitlocker_drives', [
+                                        (string) \Illuminate\Support\Str::uuid() => [
+                                            'drive' => 'C:',
+                                            'key_id' => null,
+                                            'recovery_key' => null,
+                                        ],
+                                    ]);
+                                }
+                            })
+                            ->columnSpan(['default' => 3, 'md' => 1]),
                         Select::make('bitlocker_reason')
                             ->label(__('BitLocker Reason'))
                             ->placeholder(__('Select or enter reason'))
+                            ->visible(fn (\Filament\Forms\Get $get) => $get('bitlocker_status') !== 'enabled')
                             ->options(function ($state) {
                                 $options = [
                                     'Không hỗ trợ TPM 2.0' => 'Không hỗ trợ TPM 2.0',
                                     'Không hỗ trợ BitLocker' => 'Không hỗ trợ BitLocker',
                                     'BIOS Legacy/CSM (Cần nâng cấp UEFI/GPT)' => 'BIOS Legacy/CSM (Cần nâng cấp UEFI/GPT)',
-                                    'Máy không hoạt đông' => 'Máy không hoạt động',
+                                    'Máy không hoạt động' => 'Máy không hoạt động',
+                                    'Máy đang thanh lý / Thu hồi' => 'Máy đang thanh lý / Thu hồi',
+                                    'Máy lưu kho / Dự phòng' => 'Máy lưu kho / Dự phòng',
                                     'Đang chờ IT cài đặt / nâng cấp' => 'Đang chờ IT cài đặt / nâng cấp',
                                 ];
                                 if ($state && !isset($options[$state])) {
@@ -571,7 +580,160 @@ class CommonFormComponents
                                     ->required()
                                     ->placeholder(__('Nhập lý do tùy chỉnh...')),
                             ])
-                            ->createOptionUsing(fn ($data) => $data['reason']),
+                            ->createOptionUsing(fn ($data) => $data['reason'])
+                            ->columnSpan(['default' => 3, 'md' => 2]),
+                        \Filament\Forms\Components\Repeater::make('bitlocker_drives')
+                            ->view('filament-forms::components.repeater.simple')
+                            ->label(__('BitLocker Drives & Recovery Keys'))
+                            ->visible(fn (\Filament\Forms\Get $get) => $get('bitlocker_status') === 'enabled')
+                            ->columnSpanFull()
+                            ->defaultItems(0)
+                            ->addActionLabel(__('Add Drive'))
+                            ->addActionAlignment(\Filament\Support\Enums\Alignment::Start)
+                            ->reorderable(false)
+                            ->hintAction(
+                                \Filament\Forms\Components\Actions\Action::make('quick_paste_bitlocker')
+                                    ->label(__('Quick Paste'))
+                                    ->icon('heroicon-o-clipboard-document-check')
+                                    ->color('primary')
+                                    ->visible(fn () => \App\Models\Hardware::canUserViewBitlockerKey())
+                                    ->modalHeading(__('Quick Paste BitLocker Recovery Key'))
+                                    ->modalDescription(__('Paste content from a Windows BitLocker Recovery Key .txt file or manage-bde output to auto-fill Key ID and Recovery Key.'))
+                                    ->form(function (\Filament\Forms\Components\Repeater $component) {
+                                        $existing = collect($component->getState() ?? [])
+                                            ->pluck('drive')
+                                            ->filter()
+                                            ->map(fn ($d) => strtoupper(trim((string) $d)))
+                                            ->all();
+                                        $nextDrive = 'C:';
+                                        foreach (['C:', 'D:', 'E:', 'F:', 'G:', 'H:', 'I:', 'J:'] as $letter) {
+                                            if (!in_array($letter, $existing, true)) {
+                                                $nextDrive = $letter;
+                                                break;
+                                            }
+                                        }
+
+                                        return [
+                                            Select::make('drive')
+                                                ->label(__('Drive'))
+                                                ->options([
+                                                    'C:' => 'C:',
+                                                    'D:' => 'D:',
+                                                    'E:' => 'E:',
+                                                    'F:' => 'F:',
+                                                    'G:' => 'G:',
+                                                    'H:' => 'H:',
+                                                    'I:' => 'I:',
+                                                    'J:' => 'J:',
+                                                ])
+                                                ->default($nextDrive)
+                                                ->selectablePlaceholder(false)
+                                                ->required()
+                                                ->native(false),
+                                            Textarea::make('raw_text')
+                                                ->label(__('BitLocker Text Content'))
+                                                ->placeholder("Identifier: {1A2B3C4D-...}\nRecovery Key: 123456-234567-345678-456789-567890-678901-789012-890123")
+                                                ->rows(5)
+                                                ->required(),
+                                        ];
+                                    })
+                                    ->action(function (array $data, \Filament\Forms\Components\Repeater $component) {
+                                        $parsed = \App\Models\Hardware::parseBitlockerRawText((string) ($data['raw_text'] ?? ''));
+
+                                        if (empty($parsed['key_id']) && empty($parsed['recovery_key'])) {
+                                            Notification::make()
+                                                ->warning()
+                                                ->title(__('Could not detect BitLocker key'))
+                                                ->body(__('No valid Key ID or 48-digit Recovery Key was found in the pasted text.'))
+                                                ->send();
+                                            return;
+                                        }
+
+                                        $targetDrive = $parsed['drive'] ?: \App\Models\Hardware::normalizeDriveLabel($data['drive'] ?? 'C:');
+                                        $items = (array) ($component->getState() ?? []);
+
+                                        $replaced = false;
+                                        foreach ($items as $uuid => $row) {
+                                            $rowKeyId = trim((string) ($row['key_id'] ?? ''));
+                                            $rowRecKey = trim((string) ($row['recovery_key'] ?? ''));
+                                            $rowDrive = \App\Models\Hardware::normalizeDriveLabel($row['drive'] ?? '');
+                                            if ($rowKeyId === '' && $rowRecKey === '' && ($rowDrive === $targetDrive || count($items) === 1)) {
+                                                $items[$uuid] = [
+                                                    'drive' => $targetDrive,
+                                                    'key_id' => $parsed['key_id'],
+                                                    'recovery_key' => $parsed['recovery_key'],
+                                                ];
+                                                $replaced = true;
+                                                break;
+                                            }
+                                        }
+
+                                        if (!$replaced) {
+                                            $items[(string) \Illuminate\Support\Str::uuid()] = [
+                                                'drive' => $targetDrive,
+                                                'key_id' => $parsed['key_id'],
+                                                'recovery_key' => $parsed['recovery_key'],
+                                            ];
+                                        }
+
+                                        $component->state($items);
+
+                                        Notification::make()
+                                            ->success()
+                                            ->title(__('BitLocker key parsed'))
+                                            ->body(__('Added BitLocker key for drive :drive.', ['drive' => $targetDrive]))
+                                            ->send();
+                                    })
+                            )
+                            ->schema([
+                                Select::make('drive')
+                                    ->hiddenLabel()
+                                    ->options(function ($state) {
+                                        $options = [
+                                            'C:' => 'C:',
+                                            'D:' => 'D:',
+                                            'E:' => 'E:',
+                                            'F:' => 'F:',
+                                            'G:' => 'G:',
+                                            'H:' => 'H:',
+                                            'I:' => 'I:',
+                                            'J:' => 'J:',
+                                        ];
+                                        if ($state && !isset($options[$state])) {
+                                            $options[$state] = $state;
+                                        }
+                                        return $options;
+                                    })
+                                    ->default(function (\Filament\Forms\Get $get) {
+                                        $existing = collect($get('../../bitlocker_drives') ?? [])
+                                            ->pluck('drive')
+                                            ->filter()
+                                            ->map(fn ($d) => strtoupper(trim((string) $d)))
+                                            ->all();
+                                        foreach (['C:', 'D:', 'E:', 'F:', 'G:', 'H:', 'I:', 'J:'] as $letter) {
+                                            if (!in_array($letter, $existing, true)) {
+                                                return $letter;
+                                            }
+                                        }
+                                        return 'C:';
+                                    })
+                                    ->selectablePlaceholder(false)
+                                    ->required()
+                                    ->columnSpan(['default' => 12, 'md' => 2]),
+                                TextInput::make('key_id')
+                                    ->hiddenLabel()
+                                    ->placeholder(__('Key ID (optional)'))
+                                    ->columnSpan(['default' => 12, 'md' => 4]),
+                                TextInput::make('recovery_key')
+                                    ->hiddenLabel()
+                                    ->placeholder(__('48-digit recovery key'))
+                                    ->password()
+                                    ->revealable()
+                                    ->disabled(fn () => !\App\Models\Hardware::canUserViewBitlockerKey())
+                                    ->dehydrated(fn () => \App\Models\Hardware::canUserViewBitlockerKey())
+                                    ->columnSpan(['default' => 12, 'md' => 6]),
+                            ])
+                            ->columns(12),
                     ]),
             ]);
     }

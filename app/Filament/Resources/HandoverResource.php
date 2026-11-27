@@ -38,6 +38,14 @@ class HandoverResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->with([
+                'user',
+                'transferor',
+                'admin',
+                'assignments.asset.hardware',
+                'approvalRequest.currentStep',
+                'latestAccountingLog',
+            ]))
             ->columns([
                 Tables\Columns\TextColumn::make('assets')
                     ->label(__('Handover Assets'))
@@ -76,7 +84,14 @@ class HandoverResource extends Resource
                     ->listWithLineBreaks(),
                 Tables\Columns\TextColumn::make('transferor_name_snapshot')
                     ->label(__('Handed over by'))
-                    ->searchable()
+                    ->getStateUsing(fn (Handover $record): string => $record->getDisplayTransferorName())
+                    ->searchable(query: function (Builder $query, string $search): Builder {
+                        return $query->where(function (Builder $q) use ($search) {
+                            $q->where('transferor_name_snapshot', 'like', "%{$search}%")
+                                ->orWhereHas('transferor', fn (Builder $u) => $u->where('name', 'like', "%{$search}%"))
+                                ->orWhereHas('admin', fn (Builder $u) => $u->where('name', 'like', "%{$search}%"));
+                        });
+                    })
                     ->sortable()
                     ->placeholder(__('N/A')),
 
@@ -91,7 +106,17 @@ class HandoverResource extends Resource
 
                 Tables\Columns\TextColumn::make('user.name')
                     ->label(__('Received by'))
-                    ->searchable()
+                    ->getStateUsing(fn (Handover $record): string => $record->getDisplayRecipientName())
+                    ->searchable(query: function (Builder $query, string $search): Builder {
+                        return $query->where(function (Builder $q) use ($search) {
+                            $q->where('recipient_name_snapshot', 'like', "%{$search}%")
+                                ->orWhereHas('user', fn (Builder $u) => $u->where('name', 'like', "%{$search}%"))
+                                ->orWhere(function (Builder $inbound) use ($search) {
+                                    $inbound->where('type', 'Inbound')
+                                        ->whereHas('admin', fn (Builder $u) => $u->where('name', 'like', "%{$search}%"));
+                                });
+                        });
+                    })
                     ->sortable()
                     ->placeholder(__('N/A')),
                 Tables\Columns\TextColumn::make('condition_notes')

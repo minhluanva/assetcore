@@ -75,7 +75,6 @@ class AssignmentTable
                         'hardware.os as hw_os',
                         'hardware.specifications as hw_specifications',
                         'hardware.bitlocker_status as hw_bitlocker_status',
-                        'hardware.bitlocker_recovery_key as hw_bitlocker_recovery_key',
                         'hardware.bitlocker_reason as hw_bitlocker_reason',
                     ])
                     ->addSelect(\App\Models\Lifecycle::getStatusSqlExpression('lifecycles', 'assets'));
@@ -96,7 +95,6 @@ class AssignmentTable
             ->actions(static::getActions())
             ->bulkActions(static::getBulkActions())
             ->defaultSort('assignments.id', 'desc')
-            ->deferLoading()
             ->defaultPaginationPageOption(10)
             ->paginated([10, 25, 50])
             ->deselectAllRecordsWhenFiltered(false)
@@ -268,31 +266,56 @@ class AssignmentTable
                     });
                 }),
             TextColumn::make('bitlocker_status')
-                ->label(__('BitLocker Status'))
-                ->getStateUsing(fn($record) => $record->hw_bitlocker_status ?? $record->asset?->hardware?->bitlocker_status)
-                ->badge()
-                ->color(fn($state) => match ($state) {
-                    'enabled' => 'success',
-                    'disabled' => 'danger',
-                    default => 'secondary',
+                ->label(__('BitLocker Status1'))
+                ->getStateUsing(function ($record) {
+                    $hardware = $record->asset?->hardware;
+                    if (!$hardware) {
+                        return __('N/A');
+                    }
+                    $resolved = $hardware->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                    return $resolved['label'];
                 })
-                ->formatStateUsing(fn($state) => match ($state) {
-                    'enabled' => __('Enabled'),
-                    'disabled' => __('Disabled'),
-                    default => __('N/A'),
+                ->badge()
+                ->color(function ($record) {
+                    $hardware = $record->asset?->hardware;
+                    if (!$hardware) {
+                        return 'secondary';
+                    }
+                    $resolved = $hardware->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                    return $resolved['color'];
                 })
                 ->tooltip(function ($record) {
-                    $reason = $record->hw_bitlocker_reason ?? $record->asset?->hardware?->bitlocker_reason;
-                    return $reason ? __('Reason') . ': ' . $reason : null;
-                })
-                ->description(function ($record) {
-                    $reason = $record->hw_bitlocker_reason ?? $record->asset?->hardware?->bitlocker_reason;
-                    if (empty($reason)) {
+                    $hardware = $record->asset?->hardware;
+                    if (!$hardware) {
                         return null;
                     }
-                    $limited = \Illuminate\Support\Str::limit($reason, 15);
+                    $resolved = $hardware->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                    if ($resolved['status'] === 'enabled') {
+                        return $resolved['drives_summary'] ? __('Drive') . ': ' . $resolved['drives_summary'] : null;
+                    }
+                    return $resolved['reason'] ? __('Reason') . ': ' . $resolved['reason'] : null;
+                })
+                ->description(function ($record) {
+                    $hardware = $record->asset?->hardware;
+                    if (!$hardware) {
+                        return null;
+                    }
+                    $resolved = $hardware->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                    if ($resolved['status'] === 'enabled') {
+                        if (!$resolved['drives_summary']) {
+                            return null;
+                        }
+                        $safeSummary = e($resolved['drives_summary']);
+                        return new \Illuminate\Support\HtmlString(
+                            "<span class='text-xs font-medium text-emerald-600 dark:text-emerald-400 leading-tight block mt-0.5'>{$safeSummary}</span>"
+                        );
+                    }
+                    if (empty($resolved['reason'])) {
+                        return null;
+                    }
+                    $limited = e(\Illuminate\Support\Str::limit($resolved['reason'], 32));
                     return new \Illuminate\Support\HtmlString(
-                        "<span style='color: #ebc803ff; font-size: 13px; font-style: italic; line-height: 1; display: block; margin-top: 2px;'>{$limited}</span>"
+                        "<span class='text-xs italic text-amber-600 dark:text-amber-400 leading-tight block mt-0.5'>{$limited}</span>"
                     );
                 })
                 ->sortable(query: fn($query, string $direction) => $query->orderBy('hardware.bitlocker_status', $direction))
@@ -300,21 +323,17 @@ class AssignmentTable
             TextColumn::make('bitlocker_recovery_key')
                 ->label(__('BitLocker Key'))
                 ->getStateUsing(function ($record) {
-                    $key = $record->hw_bitlocker_recovery_key ?? $record->asset?->hardware?->bitlocker_recovery_key;
-                    if (empty($key)) {
-                        return __('N/A');
-                    }
                     $hardware = $record->asset?->hardware;
-                    $canView = $hardware && (auth()->user()?->can('viewBitlockerKey', $hardware) || auth()->user()?->hasRole('super_admin'));
-                    if (!$canView) {
-                        return '••••-••••-••••-••••';
+                    if (!$hardware) {
+                        return null;
                     }
-                    return $key;
+                    $canView = \App\Models\Hardware::canUserViewBitlockerKey();
+                    return $hardware->formatBitlockerKeysForDisplay($canView);
                 })
-                ->copyable(function ($record) {
-                    $hardware = $record->asset?->hardware;
-                    return $hardware && (auth()->user()?->can('viewBitlockerKey', $hardware) || auth()->user()?->hasRole('super_admin'));
+                ->copyable(function ($state, $record) {
+                    return !empty($state) && $record->asset?->hardware && \App\Models\Hardware::canUserViewBitlockerKey();
                 })
+                ->extraAttributes(['class' => 'whitespace-pre-line font-mono text-xs'])
                 ->placeholder(__('N/A'))
                 ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('user.name')
@@ -485,7 +504,7 @@ class AssignmentTable
                         return $query;
                     }
 
-                    return $query->whereHas('asset.hardware', fn(Builder $hwQuery) => $hwQuery->where('hardware_type', $data['value']));
+                    return $query->where('hardware.hardware_type', $data['value']);
                 }),
             SelectFilter::make('department')
                 ->label(__('Filter by Department'))
@@ -551,6 +570,61 @@ class AssignmentTable
                         $swQuery->where('software_name', $data['value']);
                     });
                 }),
+            SelectFilter::make('bitlocker_status')
+                ->label(__('Filter by BitLocker Status'))
+                ->indicator(__('BitLocker'))
+                ->options([
+                    'enabled' => __('Enabled'),
+                    'disabled' => __('Disabled'),
+                    'not_applicable' => __('Not Required / With Reason'),
+                    'not_set' => __('Not Configured'),
+                    'not_enabled' => __('Not Enabled (Required Computers)'),
+                ])
+                ->query(function (Builder $query, array $data): Builder {
+                    $value = $data['value'] ?? null;
+                    if (empty($value)) {
+                        return $query;
+                    }
+
+                    $computerIds = \App\Models\Hardware::getComputerHardwareTypeGroups()['computers'];
+                    $excludedStatusIds = array_keys(\App\Models\AssetStatus::getBitlockerExcludedStatusMap());
+
+                    if ($value === 'not_applicable') {
+                        return $query
+                            ->whereIn('hardware.hardware_type', $computerIds)
+                            ->where(function (Builder $q) {
+                                $q->whereNull('hardware.bitlocker_status')
+                                    ->orWhere('hardware.bitlocker_status', '!=', 'enabled');
+                            })
+                            ->where(function (Builder $q) use ($excludedStatusIds) {
+                                $q->where('hardware.bitlocker_status', 'not_applicable')
+                                    ->orWhere(function (Builder $r) {
+                                        $r->whereNotNull('hardware.bitlocker_reason')
+                                            ->where('hardware.bitlocker_reason', '!=', '');
+                                    });
+                                if (!empty($excludedStatusIds)) {
+                                    $q->orWhereIn('assets.asset_status', $excludedStatusIds);
+                                }
+                            });
+                    }
+
+                    if ($value === 'not_set') {
+                        return $query->whereNull('hardware.bitlocker_status');
+                    }
+
+                    if ($value === 'not_enabled') {
+                        $requiredStatusIds = \App\Models\AssetStatus::getBitlockerRequiredStatusIds();
+                        return $query
+                            ->whereIn('hardware.hardware_type', $computerIds)
+                            ->when(!empty($requiredStatusIds), fn (Builder $q) => $q->whereIn('assets.asset_status', $requiredStatusIds))
+                            ->where(function (Builder $q) {
+                                $q->whereNull('hardware.bitlocker_status')
+                                    ->orWhere('hardware.bitlocker_status', '!=', 'enabled');
+                            });
+                    }
+
+                    return $query->where('hardware.bitlocker_status', $value);
+                }),
         ];
     }
 
@@ -558,6 +632,22 @@ class AssignmentTable
     {
         return [
             BulkActionGroup::make([
+                BulkAction::make('print_qr_labels')
+                    ->label(__('Print QR Labels'))
+                    ->icon('heroicon-o-qr-code')
+                    ->color('info')
+                    ->action(function (\Illuminate\Support\Collection $records) {
+                        $ids = $records->pluck('asset_id')->filter()->unique()->values()->all();
+                        if (empty($ids)) {
+                            Notification::make()
+                                ->warning()
+                                ->title(__('No assets selected'))
+                                ->send();
+                            return;
+                        }
+
+                        return redirect()->to(route('assets.print-qr-labels', ['ids' => implode(',', $ids)]));
+                    }),
                 BulkAction::make('export_selected')
                     ->label(__('Export Selected Assignments'))
                     ->icon('heroicon-o-document-arrow-down')
@@ -1156,6 +1246,12 @@ class AssignmentTable
                     ->url(fn(Assignment $record) => \App\Filament\Resources\AssignmentResource::getUrl('edit', [
                         'record' => $record->id ?: "asset_" . $record->asset_id
                     ])),
+                TableAction::make('print_qr_label')
+                    ->label(__('Print QR Label'))
+                    ->icon('heroicon-o-qr-code')
+                    ->color('info')
+                    ->url(fn(Assignment $record) => route('assets.print-qr-labels', ['ids' => $record->asset_id]))
+                    ->openUrlInNewTab(),
                 DeleteAction::make('delete')
                     ->label(__('Delete'))
                     ->modalHeading(__('Delete Hardware / Assignment'))

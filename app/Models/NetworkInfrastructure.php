@@ -69,6 +69,32 @@ class NetworkInfrastructure extends Model
         return $query->where('status', 'active');
     }
 
+    protected static ?array $categoryCountsCache = null;
+
+    public static function getCategoryCountCached(string $category): int
+    {
+        if (static::$categoryCountsCache === null) {
+            static::$categoryCountsCache = \Illuminate\Support\Facades\Cache::remember(
+                'network_infra.category_counts',
+                300,
+                fn () => static::query()
+                    ->selectRaw('category, COUNT(*) as total')
+                    ->groupBy('category')
+                    ->pluck('total', 'category')
+                    ->map(fn ($v) => (int) $v)
+                    ->toArray()
+            );
+        }
+
+        return static::$categoryCountsCache[$category] ?? 0;
+    }
+
+    public static function clearCategoryCountsCache(): void
+    {
+        static::$categoryCountsCache = null;
+        \Illuminate\Support\Facades\Cache::forget('network_infra.category_counts');
+    }
+
     protected static function booted(): void
     {
         static::saving(function (NetworkInfrastructure $model) {
@@ -109,5 +135,8 @@ class NetworkInfrastructure extends Model
                 }
             }
         });
+
+        static::saved(fn () => static::clearCategoryCountsCache());
+        static::deleted(fn () => static::clearCategoryCountsCache());
     }
 }

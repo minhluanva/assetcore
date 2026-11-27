@@ -29,12 +29,21 @@ class HandoverService
             }
         }
 
+        $effectiveTransferorId = $transferorId ?? (strtolower($type) === 'outbound' ? Auth::id() : null);
+        $transferorName = $effectiveTransferorId ? User::find($effectiveTransferorId)?->name : Auth::user()?->name;
+
+        $recipientName = $userId
+            ? User::find($userId)?->name
+            : (strtolower($type) === 'inbound' ? (Auth::user()?->name ?? __('IT Warehouse')) : null);
+
         $handover = Handover::create([
             'user_id' => $userId,
-            'transferor_id' => $transferorId,
+            'transferor_id' => $effectiveTransferorId,
             'admin_id' => Auth::id(),
             'type' => $type,
             'condition_notes' => $conditionNotes,
+            'transferor_name_snapshot' => $transferorName,
+            'recipient_name_snapshot' => $recipientName,
             'admin_signed_at' => now(),
             'user_signature' => $signaturePath,
             'user_signature_path' => $signaturePath,

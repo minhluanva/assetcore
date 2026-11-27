@@ -79,6 +79,50 @@ class Handover extends Model
         return $this->belongsTo(User::class, 'transferor_id');
     }
 
+    /**
+     * Resolve display name for "Handed over by" (Người giao).
+     */
+    public function getDisplayTransferorName(): string
+    {
+        if (filled($this->transferor_name_snapshot)) {
+            return $this->transferor_name_snapshot;
+        }
+
+        if ($this->transferor?->name) {
+            return $this->transferor->name;
+        }
+
+        if (strtolower((string) $this->type) === 'outbound') {
+            return $this->admin?->name ?? __('IT Warehouse');
+        }
+
+        $firstAssignmentUser = $this->relationLoaded('assignments')
+            ? $this->assignments->first()?->user?->name
+            : null;
+
+        return $firstAssignmentUser ?? $this->admin?->name ?? __('N/A');
+    }
+
+    /**
+     * Resolve display name for "Received by" (Người nhận).
+     */
+    public function getDisplayRecipientName(): string
+    {
+        if (filled($this->recipient_name_snapshot)) {
+            return $this->recipient_name_snapshot;
+        }
+
+        if ($this->user?->name) {
+            return $this->user->name;
+        }
+
+        if (strtolower((string) $this->type) === 'inbound') {
+            return $this->admin?->name ?? __('IT Warehouse');
+        }
+
+        return __('N/A');
+    }
+
     public function accountingLogs(): HasMany
     {
         return $this->hasMany(HandoverAccountingLog::class);

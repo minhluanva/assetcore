@@ -149,7 +149,13 @@ class CreateHardwareAsset extends CreateRecord
                 Log::info("Asset created with data:", $asset->toArray());
 
                 // Create the hardware record
-                $hardware = Hardware::create([
+                $bitlockerAttributes = Hardware::extractBitlockerAttributes(
+                    $data,
+                    null,
+                    Hardware::canUserViewBitlockerKey()
+                );
+
+                $hardware = Hardware::create(array_merge([
                     'asset_id' => $asset->id,
                     'hardware_type' => $data['hardware_type'],
                     'IS_Code' => $data['IS_Code'],
@@ -163,11 +169,7 @@ class CreateHardwareAsset extends CreateRecord
                     'os' => $data['os'] ?? null,
                     'warranty_expiration' => $data['retirement_date'] ?? null,
                     'remarks' => $data['remarks'] ?? null,
-                    'bitlocker_status' => $data['bitlocker_status'] ?? null,
-                    'bitlocker_key_id' => $data['bitlocker_key_id'] ?? null,
-                    'bitlocker_recovery_key' => $data['bitlocker_recovery_key'] ?? null,
-                    'bitlocker_reason' => $data['bitlocker_reason'] ?? null,
-                ]);
+                ], $bitlockerAttributes));
 
                 // Save antivirus software list if provided
                 if (!empty($data['antivirus_list'])) {

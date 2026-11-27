@@ -52,9 +52,11 @@ class HandoversRelationManager extends RelationManager
                     }),
                 Tables\Columns\TextColumn::make('transferor_name_snapshot')
                     ->label(__('Handed over by'))
+                    ->getStateUsing(fn (Handover $record): string => $record->getDisplayTransferorName())
                     ->placeholder(__('N/A')),
                 Tables\Columns\TextColumn::make('user.name')
                     ->label(__('Received by'))
+                    ->getStateUsing(fn (Handover $record): string => $record->getDisplayRecipientName())
                     ->placeholder(__('N/A')),
                 Tables\Columns\TextColumn::make('condition_notes')
                     ->label(__('Notes'))

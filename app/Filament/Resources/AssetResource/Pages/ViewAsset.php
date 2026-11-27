@@ -32,6 +32,12 @@ class ViewAsset extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            Actions\Action::make('print_qr_label')
+                ->label(__('Print QR Label'))
+                ->icon('heroicon-o-qr-code')
+                ->color('info')
+                ->url(fn () => route('assets.print-qr-labels', ['ids' => $this->record->id]))
+                ->openUrlInNewTab(),
             Actions\EditAction::make()
                 ->url(fn() => static::getResource()::getUrl('edit', [
                     'record' => $this->record,
@@ -256,47 +262,65 @@ class ViewAsset extends ViewRecord
                                     }),
                                 TextEntry::make('hardware.bitlocker_status')
                                     ->label(__('BitLocker Status'))
+                                    ->getStateUsing(fn ($record) => $record->hardware?->resolveEffectiveBitlockerDisplay($record->asset_status)['label'] ?? __('N/A'))
                                     ->badge()
-                                    ->color(fn ($state) => match ($state) {
-                                        'enabled' => 'success',
-                                        'disabled' => 'danger',
-                                        default => 'secondary',
-                                    })
-                                    ->formatStateUsing(fn ($state) => match ($state) {
-                                        'enabled' => __('Enabled'),
-                                        'disabled' => __('Disabled'),
-                                        default => __('N/A'),
-                                    })
+                                    ->color(fn ($record) => $record->hardware?->resolveEffectiveBitlockerDisplay($record->asset_status)['color'] ?? 'secondary')
                                     ->weight(FontWeight::Bold)
-                                    ->inlineLabel(),
-                                TextEntry::make('hardware.bitlocker_key_id')
-                                    ->label(__('BitLocker Key ID'))
-                                    ->weight(FontWeight::Bold)
-                                    ->copyable()
-                                    ->hidden(fn($state) => empty($state))
-                                    ->inlineLabel(),
-                                TextEntry::make('hardware.bitlocker_recovery_key')
-                                    ->label(__('BitLocker Recovery Key'))
-                                    ->getStateUsing(function ($record) {
-                                        $key = $record->hardware?->bitlocker_recovery_key;
-                                        if (empty($key)) {
-                                            return __('N/A');
-                                        }
-                                        $hardware = $record->hardware;
-                                        $canView = $hardware && (auth()->user()?->can('viewBitlockerKey', $hardware) || auth()->user()?->hasRole('super_admin'));
-                                        if (!$canView) {
-                                            return '••••-••••-••••-••••';
-                                        }
-                                        return $key;
-                                    })
-                                    ->weight(FontWeight::Bold)
-                                    ->copyable(fn($record) => !empty($record->hardware?->bitlocker_recovery_key) && ($record->hardware && (auth()->user()?->can('viewBitlockerKey', $record->hardware) || auth()->user()?->hasRole('super_admin'))))
                                     ->inlineLabel(),
                                 TextEntry::make('hardware.bitlocker_reason')
                                     ->label(__('BitLocker Reason'))
+                                    ->getStateUsing(fn ($record) => $record->hardware?->resolveEffectiveBitlockerDisplay($record->asset_status)['reason'])
                                     ->weight(FontWeight::Bold)
-                                    ->hidden(fn($state) => empty($state))
+                                    ->hidden(fn ($state) => empty($state))
                                     ->inlineLabel(),
+                                RepeatableEntry::make('bitlocker_drives_list')
+                                    ->label(__('BitLocker Drives & Recovery Keys'))
+                                    ->contained(false)
+                                    ->columnSpanFull()
+                                    ->getStateUsing(function ($record) {
+                                        $hardware = $record->hardware;
+                                        if (!$hardware) {
+                                            return [];
+                                        }
+                                        $canView = \App\Models\Hardware::canUserViewBitlockerKey();
+                                        return array_map(function (array $item) use ($canView) {
+                                            $key = $item['recovery_key'] ?? null;
+                                            return [
+                                                'drive' => $item['drive'] ?? 'C:',
+                                                'key_id' => $item['key_id'] ?? null,
+                                                'recovery_key' => empty($key)
+                                                    ? null
+                                                    : ($canView ? $key : '••••-••••-••••-••••'),
+                                            ];
+                                        }, $hardware->getNormalizedBitlockerDrives());
+                                    })
+                                    ->hidden(fn($record) => empty($record->hardware?->getNormalizedBitlockerDrives()))
+                                    ->schema([
+                                        TextEntry::make('drive')
+                                            ->hiddenLabel()
+                                            ->badge()
+                                            ->color('primary')
+                                            ->weight(FontWeight::Bold)
+                                            ->columnSpan(['default' => 12, 'md' => 1]),
+                                        TextEntry::make('key_id')
+                                            ->label('Key ID')
+                                            ->inlineLabel()
+                                            ->weight(FontWeight::Medium)
+                                            ->copyable(fn($state) => !empty($state))
+                                            ->copyMessage(__('Copied!'))
+                                            ->placeholder(__('N/A'))
+                                            ->columnSpan(['default' => 12, 'md' => 5]),
+                                        TextEntry::make('recovery_key')
+                                            ->label('Key')
+                                            ->inlineLabel()
+                                            ->weight(FontWeight::Bold)
+                                            ->fontFamily(\Filament\Support\Enums\FontFamily::Mono)
+                                            ->copyable(fn($state) => !empty($state) && $state !== '••••-••••-••••-••••' && \App\Models\Hardware::canUserViewBitlockerKey())
+                                            ->copyMessage(__('Copied!'))
+                                            ->placeholder(__('N/A'))
+                                            ->columnSpan(['default' => 12, 'md' => 6]),
+                                    ])
+                                    ->columns(12),
                             ])
                             ->columns(2)
                             ->visible(fn($record) => $record->asset_type === 'hardware'),

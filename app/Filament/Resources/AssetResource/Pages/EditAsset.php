@@ -173,15 +173,6 @@ class EditAsset extends EditRecord
 
                         $upgradedList[] = strtoupper($comp) . ": {$newVal}";
 
-                        $ticket->upgradeDetails()->create([
-                            'component' => $comp,
-                            'current_value' => $currentVal,
-                            'requested_value' => $newVal,
-                            'approved_value' => $newVal,
-                        ]);
-
-                        $upgradedList[] = strtoupper($comp) . ": {$newVal}";
-
                         if ($hardware) {
                             $column = $componentToColumn[$comp] ?? null;
                             if ($column && in_array($column, $hardware->getFillable())) {
@@ -300,6 +291,18 @@ class EditAsset extends EditRecord
                 ->filter()
                 ->values()
                 ->toArray();
+
+            $canViewBitlockerKey = Hardware::canUserViewBitlockerKey();
+            $normalizedDrives = $hardware->getNormalizedBitlockerDrives();
+            $data['bitlocker_status'] = $hardware->bitlocker_status;
+            $data['bitlocker_reason'] = $hardware->bitlocker_reason;
+            $data['bitlocker_drives'] = array_map(function (array $item) use ($canViewBitlockerKey) {
+                return [
+                    'drive' => $item['drive'] ?? 'C:',
+                    'key_id' => $item['key_id'] ?? null,
+                    'recovery_key' => $canViewBitlockerKey ? ($item['recovery_key'] ?? null) : null,
+                ];
+            }, $normalizedDrives);
         }
 
         return $data;
@@ -470,9 +473,21 @@ class EditAsset extends EditRecord
     protected function updateHardwareData($record, array $data): void
     {
         $hardware = $record->hardware;
-        $record->hardware()->updateOrCreate(
+        $oldBitlocker = [
+            'status' => $hardware?->bitlocker_status,
+            'drives' => $hardware?->getBitlockerDrivesSummary(),
+            'reason' => $hardware?->bitlocker_reason,
+        ];
+
+        $bitlockerAttributes = Hardware::extractBitlockerAttributes(
+            $data,
+            $hardware,
+            Hardware::canUserViewBitlockerKey()
+        );
+
+        $updatedHardware = $record->hardware()->updateOrCreate(
             ['asset_id' => $record->id],
-            [
+            array_merge([
                 'hardware_type' => array_key_exists('hardware_type', $data) ? $data['hardware_type'] : ($hardware->hardware_type ?? null),
                 'IS_Code' => array_key_exists('IS_Code', $data) ? $data['IS_Code'] : ($hardware->IS_Code ?? null),
                 'Asset_Code' => array_key_exists('Asset_Code', $data) ? $data['Asset_Code'] : ($hardware->Asset_Code ?? null),
@@ -485,8 +500,27 @@ class EditAsset extends EditRecord
                 'os' => array_key_exists('os', $data) ? $data['os'] : ($hardware->os ?? null),
                 'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : ($hardware->remarks ?? null),
                 'warranty_expiration' => array_key_exists('retirement_date', $data) ? $data['retirement_date'] : ($hardware->warranty_expiration ?? null),
-            ]
+            ], $bitlockerAttributes)
         );
+
+        $newBitlocker = [
+            'status' => $updatedHardware->bitlocker_status,
+            'drives' => $updatedHardware->getBitlockerDrivesSummary(),
+            'reason' => $updatedHardware->bitlocker_reason,
+        ];
+
+        if ($oldBitlocker !== $newBitlocker) {
+            \App\Models\AssetAuditLog::record(
+                'bitlocker_updated',
+                __('Updated BitLocker (:status, drives: :drives)', [
+                    'status' => $newBitlocker['status'] ?: 'N/A',
+                    'drives' => $newBitlocker['drives'] ?: 'N/A',
+                ]),
+                (int) $record->id,
+                $oldBitlocker,
+                $newBitlocker
+            );
+        }
 
         // Update antivirus software relationships if provided
         if (array_key_exists('antivirus_list', $data)) {

@@ -591,9 +591,9 @@
                                         #{{ $handover->id }} · {{ __($handover->type) }}
                                     </p>
                                     <p class="mt-1 text-sm text-emerald-700">
-                                        {{ $handover->transferor_name_snapshot ?: ($handover->admin?->name ?? __('N/A')) }}
+                                        {{ $handover->getDisplayTransferorName() }}
                                         →
-                                        {{ $handover->user?->name ?? __('IT / N/A') }}
+                                        {{ $handover->getDisplayRecipientName() }}
                                     </p>
                                     <p class="mt-1 text-xs text-emerald-600">
                                         {{ $handover->created_at?->format('d/m/Y H:i') }}

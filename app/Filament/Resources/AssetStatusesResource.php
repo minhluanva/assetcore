@@ -57,6 +57,10 @@ class AssetStatusesResource extends Resource
                             ->relationship('color', 'name')
                             ->label(__("Color"))
                             ->required(),
+                        \Filament\Forms\Components\Toggle::make('requires_bitlocker')
+                            ->label(__('Requires BitLocker'))
+                            ->helperText(__('Include computers with this status in BitLocker coverage statistics.'))
+                            ->default(true),
                     ]),
             ]);
     }
@@ -75,6 +79,9 @@ class AssetStatusesResource extends Resource
                     ->sortable()
                     ->searchable()
                     ->placeholder(__('N/A')),
+                Tables\Columns\ToggleColumn::make('requires_bitlocker')
+                    ->label(__('Requires BitLocker'))
+                    ->sortable(),
                 TextColumn::make('created_at')->label(__('Created At'))->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true)->searchable(),
                 TextColumn::make('updated_at')->label(__('Updated At'))->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true)->searchable(),
             ])

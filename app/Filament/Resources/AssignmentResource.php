@@ -43,6 +43,13 @@ class AssignmentResource extends Resource
         return AssignmentTable::make($table);
     }
 
+    public static function getWidgets(): array
+    {
+        return [
+            \App\Filament\Widgets\BitlockerStatsOverview::class,
+        ];
+    }
+
     public static function getPages(): array
     {
         return [

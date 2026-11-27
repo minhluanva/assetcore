@@ -84,8 +84,8 @@ class MaterialResource extends Resource
                     ->maxLength(50)
                     ->unique(ignoreRecord: true)
                     ->default('IS-')
-                    ->rule('starts_with:IS-')
-                    ->helperText(__('Material code, must start with IS-. The \"IS-\" part is already entered, you only need to type the rest.')),
+                    ->placeholder('IS-...')
+                    ->helperText(__('Suggested prefix is IS-, or you can edit to any code.')),
                 Forms\Components\TextInput::make('material_name')
                     ->label(__('Material Name'))
                     ->required()

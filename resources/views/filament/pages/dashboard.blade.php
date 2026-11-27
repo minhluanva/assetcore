@@ -187,6 +187,121 @@
             </div>
 
         </div>
+
+        {{-- ── BitLocker Coverage (Laptop & Desktop) ── --}}
+        @php
+            $bl = $bitlockerStats ?? [];
+            $blTotal = (int) ($bl['total_computers'] ?? 0);
+            $blEnabled = (int) ($bl['enabled_total'] ?? 0);
+            $blNotEnabled = (int) ($bl['not_enabled_total'] ?? 0);
+            $blPct = (float) ($bl['coverage_pct'] ?? 0);
+            $blLaptop = $bl['laptop'] ?? ['total' => 0, 'enabled' => 0, 'not_enabled' => 0, 'pct' => 0, 'type_ids' => [1]];
+            $blDesktop = $bl['desktop'] ?? ['total' => 0, 'enabled' => 0, 'not_enabled' => 0, 'pct' => 0, 'type_ids' => [2]];
+            $laptopTypeId = $blLaptop['type_ids'][0] ?? 1;
+            $desktopTypeId = $blDesktop['type_ids'][0] ?? 2;
+        @endphp
+        <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold text-gray-800 dark:text-gray-200">{{ __('BitLocker Overview') }}</span>
+                    <span class="text-xs text-gray-500">
+                        ({{ __('Laptop & Desktop') }}@if(!empty($bl['excluded_status_names'])) • {{ __('Excluded: :statuses', ['statuses' => implode(', ', array_map(fn($s) => __($s), $bl['excluded_status_names']))]) }}@endif)
+                    </span>
+                </div>
+                <div class="flex items-center gap-3 text-xs">
+                    <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['bitlocker_status' => ['value' => 'enabled']]]) }}"
+                       class="text-emerald-600 dark:text-emerald-400 hover:underline font-medium">
+                        {{ __('Enabled') }}: {{ $blEnabled }}/{{ $blTotal }} ({{ $blPct }}%)
+                    </a>
+                    <span class="text-gray-300 dark:text-gray-600">|</span>
+                    <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['bitlocker_status' => ['value' => 'not_enabled']]]) }}"
+                       class="text-amber-600 dark:text-amber-400 hover:underline font-medium">
+                        {{ __('BitLocker Not Enabled') }}: {{ $blNotEnabled }}
+                    </a>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {{-- Total BitLocker --}}
+                @php $totalFillW = $blTotal > 0 ? (int) round(($blEnabled / $blTotal) * 1000) : 0; @endphp
+                <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['bitlocker_status' => ['value' => 'enabled']]]) }}"
+                   class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-emerald-400 transition">
+                    <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
+                        <span>{{ __('BitLocker Enabled') }}</span>
+                        <span class="font-semibold text-emerald-600 dark:text-emerald-400">{{ $blPct }}%</span>
+                    </div>
+                    <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
+                        {{ $blEnabled }} <span class="text-sm font-normal text-gray-400">/ {{ $blTotal }}</span>
+                    </p>
+                    <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+                        <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
+                        <rect x="0" y="0" width="{{ $totalFillW }}" height="8" fill="#10b981"/>
+                    </svg>
+                    <p class="text-[11px] text-gray-500 mt-1.5">
+                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blNotEnabled }}</span>
+                    </p>
+                </a>
+
+                {{-- Laptop BitLocker --}}
+                @php $laptopFillW = $blLaptop['total'] > 0 ? (int) round(($blLaptop['enabled'] / $blLaptop['total']) * 1000) : 0; @endphp
+                <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['hardware_type' => ['value' => (string) $laptopTypeId], 'bitlocker_status' => ['value' => 'enabled']]]) }}"
+                   class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-blue-400 transition">
+                    <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
+                        <span>{{ __('Laptop') }}</span>
+                        <span class="font-semibold text-blue-600 dark:text-blue-400">{{ $blLaptop['pct'] }}%</span>
+                    </div>
+                    <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
+                        {{ $blLaptop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $blLaptop['total'] }}</span>
+                    </p>
+                    <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+                        <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
+                        <rect x="0" y="0" width="{{ $laptopFillW }}" height="8" fill="#3b82f6"/>
+                    </svg>
+                    <p class="text-[11px] text-gray-500 mt-1.5">
+                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blLaptop['not_enabled'] }}</span>
+                    </p>
+                </a>
+
+                {{-- Desktop BitLocker --}}
+                @php $desktopFillW = $blDesktop['total'] > 0 ? (int) round(($blDesktop['enabled'] / $blDesktop['total']) * 1000) : 0; @endphp
+                <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['hardware_type' => ['value' => (string) $desktopTypeId], 'bitlocker_status' => ['value' => 'enabled']]]) }}"
+                   class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-indigo-400 transition">
+                    <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
+                        <span>{{ __('Desktop') }}</span>
+                        <span class="font-semibold text-indigo-600 dark:text-indigo-400">{{ $blDesktop['pct'] }}%</span>
+                    </div>
+                    <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
+                        {{ $blDesktop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $blDesktop['total'] }}</span>
+                    </p>
+                    <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+                        <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
+                        <rect x="0" y="0" width="{{ $desktopFillW }}" height="8" fill="#6366f1"/>
+                    </svg>
+                    <p class="text-[11px] text-gray-500 mt-1.5">
+                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blDesktop['not_enabled'] }}</span>
+                    </p>
+                </a>
+            </div>
+
+            {{-- Reasons why BitLocker is not installed --}}
+            @if(!empty($bl['reasons_breakdown']))
+                <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            {{ __('Not Installed (With Reason / Exempt)') }}:
+                        </span>
+                        @foreach($bl['reasons_breakdown'] as $rItem)
+                            <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['bitlocker_status' => ['value' => 'not_applicable']]]) }}"
+                               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition">
+                                <span class="font-medium">{{ $rItem['reason'] }}:</span>
+                                <span class="font-bold">{{ $rItem['total'] }}</span>
+                                <span class="text-[11px] opacity-75">(Laptop: {{ $rItem['laptop'] }}, Desktop: {{ $rItem['desktop'] }})</span>
+                            </a>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+        </div>
     </div>
 
     {{-- ══════════════════════════════

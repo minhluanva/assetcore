@@ -36,7 +36,7 @@ class WifiAccessPointResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return (string) NetworkInfrastructure::wifi()->count();
+        return (string) NetworkInfrastructure::getCategoryCountCached('wifi');
     }
 
     /**

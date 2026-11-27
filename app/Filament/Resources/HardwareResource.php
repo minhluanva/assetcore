@@ -179,23 +179,29 @@ class HardwareResource extends Resource
                     ->toggleable(),
                 TextColumn::make('bitlocker_status')
                     ->label(__('BitLocker Status'))
+                    ->getStateUsing(fn (Hardware $record) => $record->resolveEffectiveBitlockerDisplay($record->asset?->asset_status)['label'])
                     ->badge()
-                    ->color(fn ($state) => match ($state) {
-                        'enabled' => 'success',
-                        'disabled' => 'danger',
-                        default => 'secondary',
+                    ->color(fn (Hardware $record) => $record->resolveEffectiveBitlockerDisplay($record->asset?->asset_status)['color'])
+                    ->tooltip(function (Hardware $record) {
+                        $resolved = $record->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                        if ($resolved['status'] === 'enabled') {
+                            return $resolved['drives_summary'] ? __('Drive') . ': ' . $resolved['drives_summary'] : null;
+                        }
+                        return $resolved['reason'] ? __('Reason') . ': ' . $resolved['reason'] : null;
                     })
-                    ->formatStateUsing(fn ($state) => match ($state) {
-                        'enabled' => __('Enabled'),
-                        'disabled' => __('Disabled'),
-                        default => __('N/A'),
-                    })
-                    ->tooltip(fn (Hardware $record) => $record->bitlocker_reason ? __('Reason') . ': ' . $record->bitlocker_reason : null)
                     ->description(function (Hardware $record) {
-                        if (empty($record->bitlocker_reason)) {
+                        $resolved = $record->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
+                        if ($resolved['status'] === 'enabled') {
+                            if (!$resolved['drives_summary']) {
+                                return null;
+                            }
+                            $safeSummary = e($resolved['drives_summary']);
+                            return new \Illuminate\Support\HtmlString("<span class='text-[11px] font-medium text-emerald-600 dark:text-emerald-400 leading-tight block mt-0.5'>{$safeSummary}</span>");
+                        }
+                        if (empty($resolved['reason'])) {
                             return null;
                         }
-                        $limited = \Illuminate\Support\Str::limit($record->bitlocker_reason, 22);
+                        $limited = e(\Illuminate\Support\Str::limit($resolved['reason'], 32));
                         return new \Illuminate\Support\HtmlString("<span class='text-[11px] italic text-amber-600 dark:text-amber-400 leading-tight block mt-0.5'>{$limited}</span>");
                     })
                     ->sortable()
@@ -203,17 +209,12 @@ class HardwareResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('bitlocker_recovery_key')
                     ->label(__('BitLocker Key'))
-                    ->formatStateUsing(function ($state, Hardware $record) {
-                        if (empty($state)) {
-                            return __('N/A');
-                        }
-                        $canView = auth()->user()?->can('viewBitlockerKey', $record) || auth()->user()?->hasRole('super_admin');
-                        if (!$canView) {
-                            return '••••-••••-••••-••••';
-                        }
-                        return $state;
+                    ->getStateUsing(function (Hardware $record) {
+                        $canView = Hardware::canUserViewBitlockerKey();
+                        return $record->formatBitlockerKeysForDisplay($canView);
                     })
-                    ->copyable(fn ($state, Hardware $record) => !empty($state) && (auth()->user()?->can('viewBitlockerKey', $record) || auth()->user()?->hasRole('super_admin')))
+                    ->copyable(fn ($state) => !empty($state) && Hardware::canUserViewBitlockerKey())
+                    ->extraAttributes(['class' => 'whitespace-pre-line font-mono text-xs'])
                     ->placeholder(__('N/A'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')
@@ -281,8 +282,7 @@ class HardwareResource extends Resource
             ])
             ->defaultSort('asset_id', 'desc')
             ->defaultPaginationPageOption(25)
-            ->paginated([10, 25, 50, 100])
-            ->deferLoading();
+            ->paginated([10, 25, 50, 100]);
     }
 
     public static function getPages(): array

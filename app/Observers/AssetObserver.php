@@ -21,4 +21,18 @@ class AssetObserver
             AssetStatusResolver::sync($asset->fresh());
         }
     }
+
+    public function deleting(Asset $asset): void
+    {
+        \App\Models\AssetAuditLog::record(
+            'asset_deleted',
+            __('Deleted asset :code', ['code' => $asset->Asset_Code ?: ('#' . $asset->id)]),
+            (int) $asset->id,
+            [
+                'asset_type' => $asset->asset_type,
+                'Asset_Code' => $asset->Asset_Code,
+                'IS_Code' => $asset->hardware?->IS_Code,
+            ]
+        );
+    }
 }

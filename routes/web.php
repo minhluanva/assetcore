@@ -62,6 +62,28 @@ Route::get('/handovers/{handover}/pdf', [ExportController::class, 'downloadHando
     ->middleware(['auth'])
     ->name('handovers.pdf');
 
+Route::get('/assets-qr/print-labels', [\App\Http\Controllers\AssetQrLabelController::class, 'print'])
+    ->middleware(['auth'])
+    ->name('assets.print-qr-labels');
+
+Route::get('/q/{asset}', function (int $asset) {
+    return redirect()->route('filament.admin.resources.assets.view', ['record' => $asset]);
+})->name('assets.qr-redirect');
+
+Route::get('/admin/bitlocker/template-csv', function () {
+    return response(\App\Services\BitlockerImportService::getCsvTemplateContent(), 200, [
+        'Content-Type' => 'text/csv; charset=UTF-8',
+        'Content-Disposition' => 'attachment; filename="bitlocker_import_template.csv"',
+    ]);
+})->middleware(['auth'])->name('bitlocker.template-csv');
+
+Route::get('/admin/bitlocker/collector-ps1', function () {
+    return response(\App\Services\BitlockerImportService::getPowerShellCollectorScript(), 200, [
+        'Content-Type' => 'text/plain; charset=UTF-8',
+        'Content-Disposition' => 'attachment; filename="Collect-BitLocker.ps1"',
+    ]);
+})->middleware(['auth'])->name('bitlocker.collector-ps1');
+
 
 // Admin panel Socialite auth routes
 Route::get('/admin/auth/{provider}/redirect', [SocialiteController::class, 'redirect'])

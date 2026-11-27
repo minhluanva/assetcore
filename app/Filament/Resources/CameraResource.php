@@ -36,7 +36,7 @@ class CameraResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return (string) NetworkInfrastructure::camera()->count();
+        return (string) NetworkInfrastructure::getCategoryCountCached('camera');
     }
 
     /**

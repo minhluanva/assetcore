@@ -31,7 +31,7 @@ class VendorOrderRequest extends Mailable implements ShouldQueue
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: $this->customSubject ?? __('Purchase Order Request - :date', ['date' => now()->format('d/m/Y')]),
+            subject: $this->customSubject ?? __('Request for Quotation - :date', ['date' => now()->format('d/m/Y')]),
         );
     }
 

@@ -36,7 +36,7 @@ class ProjectorResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return (string) NetworkInfrastructure::projector()->count();
+        return (string) NetworkInfrastructure::getCategoryCountCached('projector');
     }
 
     /**

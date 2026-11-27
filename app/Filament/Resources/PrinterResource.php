@@ -36,7 +36,7 @@ class PrinterResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return (string) NetworkInfrastructure::printer()->count();
+        return (string) NetworkInfrastructure::getCategoryCountCached('printer');
     }
 
     /**

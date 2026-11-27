@@ -336,9 +336,9 @@ class WarehouseInboundResource extends Resource
                                             ->required()
                                             ->maxLength(50)
                                             ->default('IS-')
-                                            ->rule('starts_with:IS-')
+                                            ->placeholder('IS-...')
                                             ->unique(table: 'materials', column: 'material_code', ignoreRecord: true)
-                                            ->helperText(__('Material code, must start with IS-. The "IS-" part is already entered, you only need to type the rest.')),
+                                            ->helperText(__('Suggested prefix is IS-, or you can edit to any code.')),
                                         Forms\Components\TextInput::make('material_name')
                                             ->label(__('Material Name'))
                                             ->required()
@@ -371,9 +371,9 @@ class WarehouseInboundResource extends Resource
                                             ->label(__('Material Code'))
                                             ->required()
                                             ->maxLength(50)
-                                            ->rule('starts_with:IS-')
+                                            ->placeholder('IS-...')
                                             ->unique(table: 'materials', column: 'material_code', ignoreRecord: true)
-                                            ->helperText(__('Material code, must start with IS-. The "IS-" part is already entered, you only need to type the rest.')),
+                                            ->helperText(__('Suggested prefix is IS-, or you can edit to any code.')),
                                         Forms\Components\TextInput::make('material_name')
                                             ->label(__('Material Name'))
                                             ->required()
@@ -465,9 +465,9 @@ class WarehouseInboundResource extends Resource
                                     ->required()
                                     ->maxLength(50)
                                     ->default('IS-')
-                                    ->rule('starts_with:IS-')
+                                    ->placeholder('IS-...')
                                     ->unique(table: 'materials', column: 'material_code', ignoreRecord: true)
-                                    ->helperText(__('Material code, must start with IS-. The "IS-" part is already entered, you only need to type the rest.')),
+                                    ->helperText(__('Suggested prefix is IS-, or you can edit to any code.')),
                                 Forms\Components\TextInput::make('material_name')
                                     ->label(__('Material Name'))
                                     ->required()
@@ -500,9 +500,9 @@ class WarehouseInboundResource extends Resource
                                     ->label(__('Material Code'))
                                     ->required()
                                     ->maxLength(50)
-                                    ->rule('starts_with:IS-')
+                                    ->placeholder('IS-...')
                                     ->unique(table: 'materials', column: 'material_code', ignoreRecord: true)
-                                    ->helperText(__('Material code, must start with IS-. The "IS-" part is already entered, you only need to type the rest.')),
+                                    ->helperText(__('Suggested prefix is IS-, or you can edit to any code.')),
                                 Forms\Components\TextInput::make('material_name')
                                     ->label(__('Material Name'))
                                     ->required()

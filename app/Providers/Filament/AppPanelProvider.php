@@ -34,6 +34,7 @@ class AppPanelProvider extends PanelProvider
             ->spa()
             ->font('system-ui', provider: LocalFontProvider::class)
             ->favicon(asset('favicon.png'))
+            ->defaultAvatarProvider(\App\Filament\AvatarProviders\LocalSvgAvatarProvider::class)
             ->brandName('AssetCore')
             ->login(CustomLogin::class)
             // ->registration(Register::class)

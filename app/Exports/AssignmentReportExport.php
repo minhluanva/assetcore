@@ -143,14 +143,12 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                 $isCode = $asset->hardware->IS_Code ?? 'N/A';
                 $specifications = $asset->hardware->specifications ?? 'N/A';
                 $osStr = $asset->hardware->os ?? 'N/A';
-                $bitlockerStatus = match ($asset->hardware->bitlocker_status) {
-                    'enabled' => 'Enabled',
-                    'disabled' => 'Disabled',
-                    default => $asset->hardware->bitlocker_status ?? 'N/A',
-                };
-                $bitlockerKeyId = $asset->hardware->bitlocker_key_id ?? 'N/A';
-                $bitlockerRecoveryKey = $asset->hardware->bitlocker_recovery_key ?? 'N/A';
-                $bitlockerReason = $asset->hardware->bitlocker_reason ?? 'N/A';
+                $resolvedBl = $asset->hardware->resolveEffectiveBitlockerDisplay($asset->asset_status);
+                $bitlockerStatus = $resolvedBl['label'] ?? 'N/A';
+                $bitlockerExport = $asset->hardware->formatBitlockerForExport();
+                $bitlockerKeyId = $bitlockerExport['key_ids'];
+                $bitlockerRecoveryKey = $bitlockerExport['recovery_keys'];
+                $bitlockerReason = $resolvedBl['reason'] ?? 'N/A';
 
                 if (!empty($asset->hardware->ram)) {
                     $ramVal = trim($asset->hardware->ram);

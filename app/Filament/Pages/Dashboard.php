@@ -73,6 +73,7 @@ class Dashboard extends Page
 
     public array $filters = [];
     public array $assetStats = [];
+    public array $bitlockerStats = [];
     public array $softwareStats = [];
     public array $consumableStats = [];
 
@@ -148,6 +149,7 @@ class Dashboard extends Page
         });
 
         $this->assetStats = $stats['assetStats'];
+        $this->bitlockerStats = Hardware::getBitlockerCoverageStats($departmentFilter);
         $this->softwareStats = $stats['softwareStats'];
         $this->consumableStats = $stats['consumableStats'];
     }
