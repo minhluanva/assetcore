@@ -42,14 +42,30 @@
         </div>
 
         <div class="px-4 py-4 border-t md:px-8 border-white/20">
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-4">
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-5">
                 <!-- Quick Stats -->
                 @php
+                    $activeAssignment = $record->currentAssignment;
+                    $assignedHolder = $activeAssignment?->user
+                        ? trim($activeAssignment->user->name . ($activeAssignment->user->manv ? ' (' . $activeAssignment->user->manv . ')' : ''))
+                        : ($activeAssignment?->display_holder
+                            ?: (trim(implode(' — ', array_filter([$record->area, $record->department]))) ?: __('In Stock')));
+
                     $quickStats = [
+                        [
+                            'icon' => 'user',
+                            'label' => __('Assigned To'),
+                            'value' => $assignedHolder,
+                        ],
+                        [
+                            'icon' => 'map-pin',
+                            'label' => __('Factory / Location'),
+                            'value' => $record->factory?->name ?? __('Unassigned Factory'),
+                        ],
                         [
                             'icon' => 'building-office',
                             'label' => 'Cost Code',
-                            'value' => $record->costCode?->name ?? 'Not Available',
+                            'value' => $record->costCode?->name ?? __('Not Available'),
                         ],
                         [
                             'icon' => 'calendar',
@@ -59,17 +75,12 @@
                                 : null,
                         ],
                         [
-                            'icon' => 'key',
-                            'label' => 'License',
-                            'value' => $record->software?->licenseType?->license_type,
-                        ],
-                        [
                             'icon' => 'currency-dollar',
                             'label' => 'Cost',
                             'value' => $record->purchases?->first()?->purchase_order_amount
                             ? number_format($record->purchases[0]->purchase_order_amount, 0, ',', '.') . ' VND'
                             : null,
-],
+                        ],
 
                     ];
                 @endphp
@@ -522,10 +533,13 @@
                                     </div>
                                     <div>
                                         <p class="font-semibold text-blue-900">
-                                            {{ $assignment->user ? ($assignment->user->manv . ' - ' . $assignment->user->name) : ($assignment->employee_id ?? 'N/A') }}
+                                            {{ $assignment->user ? ($assignment->user->manv . ' - ' . $assignment->user->name) : ($assignment->display_holder ?? __('In Stock')) }}
                                         </p>
-                                        @if ($assignment->user && $assignment->user->department)
-                                            <p class="text-sm text-blue-600">{{ $assignment->user->department }}</p>
+                                        @php
+                                            $histDept = $assignment->display_department;
+                                        @endphp
+                                        @if ($histDept && ($assignment->user || $histDept !== $assignment->display_holder))
+                                            <p class="text-sm text-blue-600">{{ $histDept }}</p>
                                         @endif
                                         <p class="mt-1 text-xs text-blue-500">
                                             {{ __('From') }} {{ $assignment->start_date ? \Carbon\Carbon::parse($assignment->start_date)->format('d/m/Y') : '—' }}

@@ -70,6 +70,12 @@ class UserResource extends Resource
                         Forms\Components\TextInput::make('department')
                             ->label(__('Department'))
                             ->maxLength(255),
+                        Forms\Components\Select::make('factory_id')
+                            ->label(__('Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->nullable(),
                         Forms\Components\Select::make('roles')
                             ->label(__('Roles'))
                             ->multiple()
@@ -99,6 +105,12 @@ class UserResource extends Resource
                     ->placeholder(__("N/A"))
                     ->searchable()
                     ->sortable(),
+                Tables\Columns\TextColumn::make('factory.name')
+                    ->label(__('Factory'))
+                    ->badge()
+                    ->color('info')
+                    ->placeholder(__('Unassigned'))
+                    ->sortable(),
                 Tables\Columns\TextColumn::make('roles.name')
                     ->label(__('Roles'))
                     ->searchable()
@@ -115,6 +127,16 @@ class UserResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                Tables\Filters\SelectFilter::make('factory_id')
+                    ->label(__('Factory / Location'))
+                    ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                    ->searchable()
+                    ->preload(),
+                Tables\Filters\SelectFilter::make('department')
+                    ->label(__('Department'))
+                    ->options(fn () => User::whereNotNull('department')->where('department', '!=', '')->distinct()->orderBy('department')->pluck('department', 'department')->toArray())
+                    ->searchable()
+                    ->preload(),
                 Tables\Filters\SelectFilter::make('roles')
                     ->relationship('roles', 'name')
                     ->preload()
@@ -126,6 +148,26 @@ class UserResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('move_to_factory')
+                        ->label(__('Assign Factory'))
+                        ->icon('heroicon-o-building-office-2')
+                        ->color('primary')
+                        ->deselectRecordsAfterCompletion()
+                        ->form([
+                            Forms\Components\Select::make('factory_id')
+                                ->label(__('Factory / Location'))
+                                ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                                ->searchable()
+                                ->preload()
+                                ->required(),
+                        ])
+                        ->action(function (\Illuminate\Support\Collection $records, array $data): void {
+                            $ids = $records->pluck('id')->filter()->values()->all();
+                            if (empty($ids)) {
+                                return;
+                            }
+                            User::whereIn('id', $ids)->update(['factory_id' => (int) $data['factory_id']]);
+                        }),
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])

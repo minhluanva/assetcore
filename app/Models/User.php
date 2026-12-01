@@ -25,6 +25,7 @@ class User extends Authenticatable implements FilamentUser
         'manv',
         'username',
         'department',
+        'factory_id',
         'default_signature',
         'default_signature_version',
     ];
@@ -42,6 +43,11 @@ class User extends Authenticatable implements FilamentUser
     public function assignments()
     {
         return $this->hasMany(Assignment::class, 'employee_id', 'manv');
+    }
+
+    public function factory(): BelongsTo
+    {
+        return $this->belongsTo(DeviceLocation::class, 'factory_id');
     }
 
     public function canAccessFilament(): bool

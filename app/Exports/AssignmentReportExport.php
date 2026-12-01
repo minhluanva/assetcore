@@ -15,39 +15,37 @@ use Illuminate\Support\Facades\Log;
 class AssignmentReportExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize, WithStyles
 {
     protected $records;
+    protected string $category;
 
-    public function __construct($records = null)
+    public function __construct($records = null, string $category = 'computer')
     {
         $this->records = $records;
+        $this->category = $category;
     }
 
     public function collection()
     {
         try {
+            $relations = [
+                'user',
+                'asset.factory',
+                'asset.model.brand',
+                'asset.hardware.hardwareType',
+                'asset.hardware.installedSoftwareRecords',
+                'asset.software',
+                'asset.peripherals',
+                'asset.assetStatus',
+                'status',
+            ];
+
             if ($this->records !== null) {
                 if ($this->records instanceof \Illuminate\Support\Collection || $this->records instanceof \Illuminate\Database\Eloquent\Collection) {
-                    $this->records->loadMissing([
-                        'user',
-                        'asset.model.brand',
-                        'asset.hardware.installedSoftwareRecords',
-                        'asset.software',
-                        'asset.peripherals',
-                        'asset.assetStatus',
-                        'status'
-                    ]);
+                    $this->records->loadMissing($relations);
                     return $this->records;
                 }
 
                 if ($this->records instanceof \Illuminate\Database\Eloquent\Builder) {
-                    return $this->records->with([
-                        'user',
-                        'asset.model.brand',
-                        'asset.hardware.installedSoftwareRecords',
-                        'asset.software',
-                        'asset.peripherals',
-                        'asset.assetStatus',
-                        'status'
-                    ])->get();
+                    return $this->records->with($relations)->get();
                 }
             }
 
@@ -59,21 +57,17 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             $subQuery = \Illuminate\Support\Facades\DB::table('assignments')
                 ->selectRaw("
                     COALESCE(
-                        MAX(CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN id END),
+                        MAX(CASE WHEN {$activeCond} AND (
+                            (employee_id IS NOT NULL AND employee_id != '')
+                            OR (assigned_department IS NOT NULL AND assigned_department != '')
+                            OR (assigned_location IS NOT NULL AND assigned_location != '')
+                        ) THEN id END),
                         MAX(id)
                     ) as id
                 ")
                 ->groupBy('asset_id');
 
-            return Assignment::with([
-                'user',
-                'asset.model.brand',
-                'asset.hardware.installedSoftwareRecords',
-                'asset.software',
-                'asset.peripherals',
-                'asset.assetStatus',
-                'status'
-            ])
+            return Assignment::with($relations)
                 ->whereIn('id', $subQuery)
                 ->get();
         } catch (\Exception $e) {
@@ -84,13 +78,33 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
 
     public function headings(): array
     {
+        if (in_array($this->category, [\App\Models\HardwareType::CATEGORY_MONITOR, \App\Models\HardwareType::CATEGORY_TOOL], true)) {
+            return [
+                'Factory / Location',
+                'Type / Category',
+                'IS Code',
+                'Asset Code',
+                'Specifications',
+                'Employee ID',
+                'Employee / Holder',
+                'Department',
+                'Area / Position',
+                'Asset Status',
+                'Receive Date',
+                'Return Date',
+                'Remarks',
+            ];
+        }
+
         return [
+            'Factory / Location',
             // Employee Information
             'Employee ID',
             'Employee Name',
             'Department',
 
             // Asset Information
+            'Type',
             'IS Code',
             'Asset Code',
             'Specifications',
@@ -119,7 +133,7 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             $user = $assignment->user;
 
             if (!$asset && !empty($assignment->asset_id)) {
-                $asset = \App\Models\Asset::with(['hardware.installedSoftwareRecords', 'software', 'peripherals', 'assetStatus'])->find($assignment->asset_id);
+                $asset = \App\Models\Asset::with(['factory', 'hardware.hardwareType', 'hardware.installedSoftwareRecords', 'software', 'peripherals', 'assetStatus'])->find($assignment->asset_id);
             }
 
             if (!$asset) {
@@ -127,9 +141,32 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                 return $this->getEmptyRow();
             }
 
-            // Get specifications & IS code based on type
-            $isCode = 'N/A';
-            $specifications = 'N/A';
+            $factoryName = $asset->factory?->name ?? __('Unassigned');
+            $hwTypeName = $asset->hardware?->hardwareType?->hardware_type ?? 'N/A';
+            $dept = $assignment->assigned_department ?: ($user?->department ?: ($asset->department ?: 'N/A'));
+            $area = $assignment->assigned_location ?: ($asset->area ?: 'N/A');
+
+            $isCode = $asset->hardware?->IS_Code ?? 'N/A';
+            $specifications = $asset->hardware?->specifications ?? ($asset->software ? 'Version: ' . ($asset->software->version ?? 'N/A') : ($asset->peripherals?->specifications ?? 'N/A'));
+
+            if (in_array($this->category, [\App\Models\HardwareType::CATEGORY_MONITOR, \App\Models\HardwareType::CATEGORY_TOOL], true)) {
+                return [
+                    $factoryName,
+                    $hwTypeName,
+                    $isCode,
+                    $asset->Asset_Code ?? 'N/A',
+                    $specifications,
+                    $user ? $user->manv : 'N/A',
+                    $user ? $user->name : ($assignment->display_holder ?: 'N/A'),
+                    $dept,
+                    $area,
+                    $asset->assetStatus ? $asset->assetStatus->asset_status : 'N/A',
+                    $assignment->start_date ? \Carbon\Carbon::parse($assignment->start_date)->toDateString() : 'N/A',
+                    $assignment->end_date ? \Carbon\Carbon::parse($assignment->end_date)->toDateString() : 'N/A',
+                    $assignment->remarks ?? $asset->remarks ?? 'N/A',
+                ];
+            }
+
             $ramStr = 'N/A';
             $storageStr = 'N/A';
             $installedSoftwareStr = 'N/A';
@@ -140,8 +177,6 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
             $bitlockerReason = 'N/A';
 
             if ($asset->hardware) {
-                $isCode = $asset->hardware->IS_Code ?? 'N/A';
-                $specifications = $asset->hardware->specifications ?? 'N/A';
                 $osStr = $asset->hardware->os ?? 'N/A';
                 $resolvedBl = $asset->hardware->resolveEffectiveBitlockerDisplay($asset->asset_status);
                 $bitlockerStatus = $resolvedBl['label'] ?? 'N/A';
@@ -205,17 +240,15 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                         $installedSoftwareStr = $softwareStr;
                     }
                 }
-            } elseif ($asset->software) {
-                $specifications = 'Version: ' . ($asset->software->version ?? 'N/A');
-            } elseif ($asset->peripherals) {
-                $specifications = $asset->peripherals->specifications ?? 'N/A';
             }
 
             return [
+                $factoryName,
                 $user ? $user->manv : 'N/A',
-                $user ? $user->name : 'N/A',
-                $user ? $user->department : 'N/A',
+                $user ? $user->name : ($assignment->display_holder ?: 'N/A'),
+                $dept,
 
+                $hwTypeName,
                 $isCode,
                 $asset->Asset_Code ?? 'N/A',
                 $specifications,
@@ -232,7 +265,7 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
                 $assignment->start_date ? \Carbon\Carbon::parse($assignment->start_date)->toDateString() : 'N/A',
                 $assignment->end_date ? \Carbon\Carbon::parse($assignment->end_date)->toDateString() : 'N/A',
 
-                $assignment->remarks ?? 'N/A',
+                $assignment->remarks ?? $asset->remarks ?? 'N/A',
             ];
         } catch (\Exception $e) {
             Log::error('Error mapping assignment ' . ($assignment->id ?? 'unknown') . ': ' . $e->getMessage());
@@ -242,7 +275,7 @@ class AssignmentReportExport implements FromCollection, WithHeadings, WithMappin
 
     private function getEmptyRow()
     {
-        return array_fill(0, 14, 'N/A');
+        return array_fill(0, count($this->headings()), 'N/A');
     }
 
     public function styles(Worksheet $sheet)

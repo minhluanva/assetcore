@@ -105,6 +105,8 @@ class ViewWarehouseOutbound extends Page implements HasTable
         return $table
             ->query(
                 WarehouseOutbound::active()
+                    ->with(['peripheralType', 'material', 'user'])
+                    ->withCount('assets')
                     ->where('peripheral_type_id', $this->peripheralTypeId)
                     ->where('user_id', $this->userId)
                     ->where('outbound_month', $this->outboundMonth)
@@ -136,6 +138,29 @@ class ViewWarehouseOutbound extends Page implements HasTable
                     ->label(__('Quantity'))
                     ->sortable()
                     ->summarize(Sum::make()->label(__('Total'))),
+
+                TextColumn::make('assets_count')
+                    ->label(__('Assets'))
+                    ->badge()
+                    ->getStateUsing(function ($record): ?string {
+                        if (empty($record->peripheralType?->asset_category)) {
+                            return null;
+                        }
+                        $total = (int) $record->quantity;
+                        $created = (int) ($record->assets_count ?? $record->assets()->count());
+                        return $created >= $total && $total > 0
+                            ? __('Synced :created/:total', ['created' => $created, 'total' => $total])
+                            : __('Pending :created/:total', ['created' => $created, 'total' => $total]);
+                    })
+                    ->color(function ($record): string {
+                        if (empty($record->peripheralType?->asset_category)) {
+                            return 'gray';
+                        }
+                        $total = (int) $record->quantity;
+                        $created = (int) ($record->assets_count ?? $record->assets()->count());
+                        return $created >= $total && $total > 0 ? 'success' : ($created > 0 ? 'info' : 'warning');
+                    })
+                    ->placeholder(__('Consumable')),
 
                 // TextColumn::make('unit_price')
                 //     ->label(__('Unit Price'))
@@ -173,6 +198,9 @@ class ViewWarehouseOutbound extends Page implements HasTable
                     ->default('—'),
             ])
             ->actions([
+                \App\Filament\Support\StockAssetFormHelper::makeConvertAction('convert_to_assets', false)
+                    ->button()
+                    ->size('xs'),
                 Tables\Actions\EditAction::make()
                     ->form([
                         Forms\Components\Select::make('user_id')

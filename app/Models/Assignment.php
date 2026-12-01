@@ -18,6 +18,8 @@ class Assignment extends Model
     protected $fillable = [
         'asset_id',
         'employee_id', // Store manv value here
+        'assigned_department',
+        'assigned_location',
         'assignment_status',
         'start_date',
         'end_date',
@@ -74,7 +76,15 @@ class Assignment extends Model
                 ->when(
                     $activeStatusId,
                     fn (QueryBuilder $inner) => $inner->where('assignment_status', $activeStatusId),
-                    fn (QueryBuilder $inner) => $inner->whereNotNull('employee_id')->where('employee_id', '!=', '')
+                    fn (QueryBuilder $inner) => $inner->where(function ($holder) {
+                        $holder->where(function ($emp) {
+                            $emp->whereNotNull('employee_id')->where('employee_id', '!=', '');
+                        })->orWhere(function ($dept) {
+                            $dept->whereNotNull('assigned_department')->where('assigned_department', '!=', '');
+                        })->orWhere(function ($loc) {
+                            $loc->whereNotNull('assigned_location')->where('assigned_location', '!=', '');
+                        });
+                    })
                 );
         };
 
@@ -86,6 +96,38 @@ class Assignment extends Model
                     ->where($applyOpenAssignmentRules)
                     ->groupBy('asset_id');
             });
+    }
+
+    public function isAssignedToHolder(): bool
+    {
+        return filled($this->employee_id)
+            || filled($this->assigned_department)
+            || filled($this->assigned_location);
+    }
+
+    public function getDisplayHolderAttribute(): ?string
+    {
+        if (filled($this->employee_id) && $this->user) {
+            return $this->user->name;
+        }
+
+        if (filled($this->assigned_location) && filled($this->assigned_department)) {
+            return "{$this->assigned_department} — {$this->assigned_location}";
+        }
+
+        return $this->assigned_location ?: ($this->assigned_department ?: ($this->employee_id ?: null));
+    }
+
+    public function getDisplayDepartmentAttribute(): ?string
+    {
+        return $this->assigned_department
+            ?: $this->user?->department
+            ?: $this->asset?->department;
+    }
+
+    public function getDisplayLocationAttribute(): ?string
+    {
+        return $this->assigned_location ?: $this->asset?->area;
     }
 
     public function getRouteKey()

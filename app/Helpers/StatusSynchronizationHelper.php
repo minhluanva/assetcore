@@ -77,7 +77,7 @@ class StatusSynchronizationHelper
 
             $assignmentStatus = AssignmentStatus::where('assignment_status', $name)->first();
 
-            if ($assignmentStatus) {
+            if ($assignment && $assignmentStatus) {
                 $assignment->update(['assignment_status' => $assignmentStatus->id]);
                 Log::info("Synced assignment ID: {$assignment->id} status to {$name} from asset {$asset->Asset_Code}.");
             }

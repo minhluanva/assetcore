@@ -44,7 +44,7 @@ class WifiAccessPointResource extends Resource
      */
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('category', 'wifi');
+        return parent::getEloquentQuery()->with('location')->where('category', 'wifi');
     }
 
     public static function form(Form $form): Form
@@ -118,6 +118,7 @@ class WifiAccessPointResource extends Resource
 
                 Forms\Components\Section::make(__('Location'))
                     ->schema([
+                        \App\Filament\Support\InfrastructureFactoryHelper::getLocationFormField(),
                         Forms\Components\Select::make('area')
                             ->label(__('Area'))
                             ->options(function () {
@@ -169,6 +170,7 @@ class WifiAccessPointResource extends Resource
                 Tables\Columns\TextColumn::make('index')
                     ->label(__('No'))
                     ->rowIndex(),
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationColumn(),
                 Tables\Columns\TextColumn::make('name')
                     ->label(__('Name'))
                     ->searchable()
@@ -235,6 +237,7 @@ class WifiAccessPointResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationFilter(),
                 Tables\Filters\SelectFilter::make('area')
                     ->label(__('Area'))
                     ->options(function () {
@@ -266,6 +269,7 @@ class WifiAccessPointResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    \App\Filament\Support\InfrastructureFactoryHelper::getMoveToFactoryBulkAction(),
                     Tables\Actions\BulkAction::make('export_excel')
                         ->label(__('Export Selected Excel'))
                         ->icon('heroicon-o-arrow-down-tray')

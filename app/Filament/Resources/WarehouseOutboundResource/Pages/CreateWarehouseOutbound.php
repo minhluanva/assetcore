@@ -29,29 +29,56 @@ class CreateWarehouseOutbound extends CreateRecord
     protected function handleRecordCreation(array $data): WarehouseOutbound
     {
         try {
-            $warehouseService = new WarehouseService();
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($data): WarehouseOutbound {
+                $warehouseService = new WarehouseService();
 
-            $distributedRecords = $warehouseService->assignToUserWithAverage(
-                peripheral_type_id: $data['peripheral_type_id'],
-                material_id: $data['material_id'] ?? null,
-                warehouse_outbound: $data['warehouse_outbound'],
-                quantity: $data['quantity'],
-                user_id: $data['user_id'],
-                outbound_month: $data['outbound_month'],
-                notes: $data['notes'] ?? null,
-                outbound_date: $data['outbound_date'] ?? null
-            );
+                $distributedRecords = $warehouseService->assignToUserWithAverage(
+                    peripheral_type_id: $data['peripheral_type_id'],
+                    material_id: $data['material_id'] ?? null,
+                    warehouse_outbound: $data['warehouse_outbound'],
+                    quantity: $data['quantity'],
+                    user_id: $data['user_id'],
+                    outbound_month: $data['outbound_month'],
+                    notes: $data['notes'] ?? null,
+                    outbound_date: $data['outbound_date'] ?? null
+                );
 
-            $user = \App\Models\User::find($data['user_id']);
-            $userName = $user ? $user->name : 'N/A';
+                $createdAssets = collect();
+                if (!empty($data['register_as_asset']) && !empty($data['asset_units'])) {
+                    $createdAssets = app(\App\Services\StockAssetSyncService::class)
+                        ->createAssetsFromOutbounds($distributedRecords, $data);
+                }
 
-            Notification::make()
-                ->success()
-                ->title(__('Outbound created'))
-                ->body(__("Issued :quantity item(s) to :name.", ['quantity' => $data['quantity'], 'name' => $userName]))
-                ->send();
+                $user = \App\Models\User::find($data['user_id']);
+                $userName = $user ? $user->name : 'N/A';
 
-            return $distributedRecords[0];
+                $body = __("Issued :quantity item(s) to :name.", ['quantity' => $data['quantity'], 'name' => $userName]);
+                if ($createdAssets->isNotEmpty()) {
+                    $body .= ' ' . __('Also registered :count tracked asset(s).', ['count' => $createdAssets->count()]);
+                }
+
+                $notif = Notification::make()
+                    ->success()
+                    ->title(__('Outbound created'))
+                    ->body($body);
+
+                if ($createdAssets->isNotEmpty()) {
+                    $targetUrl = \App\Filament\Support\StockAssetFormHelper::targetResourceUrl($data['asset_category'] ?? null);
+                    if ($targetUrl) {
+                        $notif->actions([
+                            \Filament\Notifications\Actions\Action::make('view_assets')
+                                ->label(__('View Assets'))
+                                ->url($targetUrl),
+                        ]);
+                    }
+                }
+
+                $notif->send();
+
+                return $distributedRecords[0];
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
         } catch (Exception $e) {
             Notification::make()
                 ->danger()

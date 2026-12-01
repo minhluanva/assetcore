@@ -72,6 +72,15 @@ class AssignmentResource extends Resource
                     ->label(__('Asset Code'))
                     ->sortable()
                     ->placeholder(__('N/A')),
+                Tables\Columns\TextColumn::make('asset.factory.name')
+                    ->label(__('Factory'))
+                    ->badge()
+                    ->placeholder(__('N/A')),
+                Tables\Columns\TextColumn::make('asset.hardware.hardwareType.hardware_type')
+                    ->label(__('Type'))
+                    ->badge()
+                    ->color('primary')
+                    ->placeholder(__('N/A')),
                 Tables\Columns\TextColumn::make('asset.hardware.ram')
                     ->label(__('RAM'))
                     ->placeholder(__('N/A'))

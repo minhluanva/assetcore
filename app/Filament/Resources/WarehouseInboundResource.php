@@ -895,11 +895,55 @@ class WarehouseInboundResource extends Resource
                         ->label(__('Assign to user'))
                         ->icon('heroicon-o-user-plus')
                         ->color('success')
+                        ->modalWidth('3xl')
+                        ->mountUsing(function (Forms\Form $form, $record) {
+                            $pt = isset($record->peripheral_type_id) ? PeripheralType::find($record->peripheral_type_id) : null;
+                            $available = (isset($record->peripheral_type_id) && isset($record->material_id))
+                                ? WarehouseInbound::getAvailableStockByMaterial($record->peripheral_type_id, $record->material_id)
+                                : 0;
+                            $material = isset($record->material_id) ? Material::find($record->material_id) : null;
+                            $inbound = (isset($record->peripheral_type_id))
+                                ? app(\App\Services\StockAssetSyncService::class)->resolveLatestInbound($record->peripheral_type_id, $record->material_id ?? null)
+                                : null;
+
+                            $isTrackable = $pt && $pt->isTrackableAsset();
+                            $hwTypeId = $pt?->default_hardware_type_id
+                                ?: ($isTrackable ? (\App\Models\HardwareType::getTypeIdsByCategory($pt->asset_category)[0] ?? null) : null);
+
+                            $units = [];
+                            if ($isTrackable) {
+                                $units[] = ['IS_Code' => '', 'Asset_Code' => null];
+                            }
+
+                            $form->fill([
+                                'quantity' => $available > 0 ? 1 : 0,
+                                'outbound_date' => now()->toDateString(),
+                                'register_as_asset' => $isTrackable,
+                                'asset_category' => $pt?->asset_category,
+                                'asset_hardware_type' => $hwTypeId,
+                                'asset_specifications' => $material?->material_name ?? $pt?->peripherals_type ?? '',
+                                'vendor_id' => $inbound?->vendor_id,
+                                'assign_target' => 'user',
+                                'asset_units' => $units ?: [['IS_Code' => '', 'Asset_Code' => null]],
+                            ]);
+                        })
                         ->form([
                             Forms\Components\Select::make('user_id')
                                 ->label(__('Select User'))
                                 ->placeholder(__('Search by ID, name, or department'))
                                 ->searchable()
+                                ->live()
+                                ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                                    if ($state) {
+                                        $user = \App\Models\User::find($state);
+                                        if ($user) {
+                                            $set('assigned_department', $user->department);
+                                            if ($user->factory_id) {
+                                                $set('asset_factory_id', $user->factory_id);
+                                            }
+                                        }
+                                    }
+                                })
                                 ->getSearchResultsUsing(function (string $search) {
                                     return \App\Models\User::searchByTerm($search)
                                         ->get()
@@ -926,14 +970,11 @@ class WarehouseInboundResource extends Resource
                                 ->numeric()
                                 ->required()
                                 ->minValue(1)
-                                ->default(function ($record) {
-                                    if (isset($record->peripheral_type_id) && isset($record->material_id)) {
-                                        return \App\Models\WarehouseInbound::getAvailableStockByMaterial(
-                                            $record->peripheral_type_id,
-                                            $record->material_id
-                                        );
+                                ->live(debounce: 350)
+                                ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                                    if ($get('register_as_asset')) {
+                                        \App\Filament\Support\StockAssetFormHelper::syncUnitsState(max(1, (int) $state), $get, $set);
                                     }
-                                    return 0;
                                 })
                                 ->maxValue(function ($record) {
                                     if (isset($record->peripheral_type_id) && isset($record->material_id)) {
@@ -962,31 +1003,62 @@ class WarehouseInboundResource extends Resource
 
                             Forms\Components\Textarea::make('notes')
                                 ->label(__('Notes'))
+                                ->rows(2)
                                 ->nullable(),
+
+                            ...\App\Filament\Support\StockAssetFormHelper::buildRegistrationSchema(isModalContext: false),
                         ])
                         ->action(function (array $data, $record) {
                             $warehouseService = new \App\Services\WarehouseService();
                             try {
-                                $outboundDate = $data['outbound_date'] ?? now()->toDateString();
-                                $outboundCode = WarehouseOutboundResource::generateOutboundCode($outboundDate);
-                                $outboundMonth = \Carbon\Carbon::parse($outboundDate)->format('m/Y');
+                                $createdAssets = \Illuminate\Support\Facades\DB::transaction(function () use ($warehouseService, $data, $record) {
+                                    $outboundDate = $data['outbound_date'] ?? now()->toDateString();
+                                    $outboundCode = WarehouseOutboundResource::generateOutboundCode($outboundDate);
+                                    $outboundMonth = \Carbon\Carbon::parse($outboundDate)->format('m/Y');
 
-                                $distributedRecords = $warehouseService->assignToUserWithAverage(
-                                    peripheral_type_id: $record->peripheral_type_id,
-                                    material_id: $record->material_id ?? null,
-                                    warehouse_outbound: $outboundCode,
-                                    quantity: $data['quantity'],
-                                    user_id: $data['user_id'],
-                                    outbound_month: $outboundMonth,
-                                    notes: $data['notes'] ?? null,
-                                    outbound_date: $outboundDate,
-                                );
+                                    $distributedRecords = $warehouseService->assignToUserWithAverage(
+                                        peripheral_type_id: $record->peripheral_type_id,
+                                        material_id: $record->material_id ?? null,
+                                        warehouse_outbound: $outboundCode,
+                                        quantity: $data['quantity'],
+                                        user_id: $data['user_id'],
+                                        outbound_month: $outboundMonth,
+                                        notes: $data['notes'] ?? null,
+                                        outbound_date: $outboundDate,
+                                    );
 
-                                \Filament\Notifications\Notification::make()
+                                    if (!empty($data['register_as_asset']) && !empty($data['asset_units'])) {
+                                        return app(\App\Services\StockAssetSyncService::class)
+                                            ->createAssetsFromOutbounds($distributedRecords, $data);
+                                    }
+
+                                    return collect();
+                                });
+
+                                $body = __("Successfully assigned :quantity items to the user", ['quantity' => $data['quantity']]);
+                                if ($createdAssets->isNotEmpty()) {
+                                    $body .= ' • ' . __('Also registered :count tracked asset(s).', ['count' => $createdAssets->count()]);
+                                }
+
+                                $notif = \Filament\Notifications\Notification::make()
                                     ->success()
                                     ->title(__('Assignment Successful'))
-                                    ->body(__("Successfully assigned :quantity items to the user", ['quantity' => $data['quantity']]))
-                                    ->send();
+                                    ->body($body);
+
+                                if ($createdAssets->isNotEmpty()) {
+                                    $targetUrl = \App\Filament\Support\StockAssetFormHelper::targetResourceUrl($data['asset_category'] ?? null);
+                                    if ($targetUrl) {
+                                        $notif->actions([
+                                            \Filament\Notifications\Actions\Action::make('view_assets')
+                                                ->label(__('View Assets'))
+                                                ->url($targetUrl),
+                                        ]);
+                                    }
+                                }
+
+                                $notif->send();
+                            } catch (\Illuminate\Validation\ValidationException $e) {
+                                throw $e;
                             } catch (\Exception $e) {
                                 \Filament\Notifications\Notification::make()
                                     ->danger()
@@ -1010,7 +1082,6 @@ class WarehouseInboundResource extends Resource
                             }
                             return false;
                         })
-                        ->requiresConfirmation()
                         ->modalHeading(__('Assign Equipment'))
                         ->modalDescription(__('Items are issued using the weighted average unit price.')),
 

@@ -35,40 +35,59 @@ use Illuminate\Support\Str;
 
 class AssignmentTable
 {
-    public static function make(Table $table): Table
+    public static function resolveResourceClass(string $category): string
     {
+        return match ($category) {
+            \App\Models\HardwareType::CATEGORY_MONITOR => \App\Filament\Resources\MonitorResource::class,
+            \App\Models\HardwareType::CATEGORY_TOOL => \App\Filament\Resources\ToolResource::class,
+            default => \App\Filament\Resources\AssignmentResource::class,
+        };
+    }
+
+    public static function make(Table $table, string $category = \App\Models\HardwareType::CATEGORY_COMPUTER): Table
+    {
+        $categoryTypeIds = \App\Models\HardwareType::getTypeIdsByCategory($category);
+
         return $table
-            ->modifyQueryUsing(function (Builder $query) {
+            ->modifyQueryUsing(function (Builder $query) use ($categoryTypeIds) {
                 $activeStatusId = \App\Models\AssignmentStatus::findByEnglishName('Active')?->id;
                 $activeCond = $activeStatusId
                     ? "(assignment_status = {$activeStatusId} OR end_date IS NULL)"
                     : "end_date IS NULL";
 
-                // Pick the best assignment per asset using a simpler subquery:
-                // Prefer Active/open assignments, then fall back to the latest one.
+                // Pick the best assignment per asset:
+                // Prefer Active/open assignments with an employee or dept/location holder, then fall back to the latest one.
                 $query->rightJoin('assets', 'assignments.asset_id', '=', 'assets.id')
                     ->where(function ($q) use ($activeCond) {
-                    $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
-                        // First try: pick MAX(id) among active/open assignments
-                        // If none exist for an asset, the COALESCE picks MAX(id) overall
-                        $subQuery->selectRaw("
+                        $q->whereIn('assignments.id', function ($subQuery) use ($activeCond) {
+                            $subQuery->selectRaw("
                                 COALESCE(
-                                    MAX(CASE WHEN {$activeCond} AND employee_id IS NOT NULL AND employee_id != '' THEN id END),
+                                    MAX(CASE WHEN {$activeCond} AND (
+                                        (employee_id IS NOT NULL AND employee_id != '')
+                                        OR (assigned_department IS NOT NULL AND assigned_department != '')
+                                        OR (assigned_location IS NOT NULL AND assigned_location != '')
+                                    ) THEN id END),
                                     MAX(id)
                                 )
                             ")
-                            ->from('assignments')
-                            ->groupBy('asset_id');
-                    })->orWhereNull('assignments.id');
-                })
+                                ->from('assignments')
+                                ->groupBy('asset_id');
+                        })->orWhereNull('assignments.id');
+                    })
                     ->where('assets.asset_type', 'hardware')
                     ->join('hardware', 'assets.id', '=', 'hardware.asset_id')
+                    ->whereIn('hardware.hardware_type', !empty($categoryTypeIds) ? $categoryTypeIds : [-1])
                     ->leftJoin('hardware_types', 'hardware.hardware_type', '=', 'hardware_types.id')
+                    ->leftJoin('device_locations as _factory', '_factory.id', '=', 'assets.factory_id')
                     ->leftJoin('lifecycles', 'lifecycles.asset_id', '=', 'assets.id')
                     ->leftJoin('software as _sw', '_sw.asset_id', '=', 'assets.id')
                     ->leftJoin('license_types as _lt', '_lt.id', '=', '_sw.license_type')
                     ->select('assignments.*', 'assets.id as asset_id', 'assets.id as asset_primary_id')
                     ->addSelect([
+                        'assets.factory_id as asset_factory_id',
+                        'assets.department as asset_department',
+                        'assets.area as asset_area',
+                        '_factory.name as asset_factory_name',
                         'hardware.ram as hw_ram',
                         'hardware.storage_capacity as hw_storage_capacity',
                         'hardware.storage_type as hw_storage_type',
@@ -81,19 +100,25 @@ class AssignmentTable
 
                 // Explicitly eager load all relationships
                 $query->with([
-                    'user',
+                    'user.factory',
                     'status',
+                    'asset.factory',
                     'asset.model.brand',
                     'asset.hardware.hardwareType',
                     'asset.hardware.installedSoftwareRecords',
                     'asset.assetStatus.color',
-                    'asset.lifecycle'
+                    'asset.lifecycle',
                 ]);
             })
-            ->columns(static::getColumns())
-            ->filters(static::getFilters())
-            ->actions(static::getActions())
-            ->bulkActions(static::getBulkActions())
+            ->columns(static::getColumns($category))
+            ->filters(
+                static::getFilters($category),
+                layout: \Filament\Tables\Enums\FiltersLayout::Dropdown
+            )
+            ->filtersFormColumns(2)
+            ->filtersFormWidth('xl')
+            ->actions(static::getActions($category))
+            ->bulkActions(static::getBulkActions($category))
             ->defaultSort('assignments.id', 'desc')
             ->defaultPaginationPageOption(10)
             ->paginated([10, 25, 50])
@@ -101,78 +126,199 @@ class AssignmentTable
             ->recordUrl(null);
     }
 
-    protected static function getColumns(): array
+    protected static function getColumns(string $category = \App\Models\HardwareType::CATEGORY_COMPUTER): array
     {
-        return [
-            TextColumn::make('index')
-                ->label(__('No'))
-                ->rowIndex(), // 🔥 auto 1,2,3...
-            // TextColumn::make('asset.id')
-            //     ->label('Asset ID')
-            //     ->sortable()
-            //     ->searchable()
-            //     ->url(fn(Assignment $record): string => route('filament.admin.resources.assets.view', ['record' => $record->asset_id])),
-            TextColumn::make('asset.Asset_Code')
-                ->label(__('Asset Code'))
-                ->default(__('N/A'))
-                ->formatStateUsing(function ($state, $record) {
-                    $displayState = $state ?: __('N/A');
-                    $isCode = $record->asset?->hardware?->IS_Code;
-                    if ($isCode) {
-                        return new \Illuminate\Support\HtmlString("
-                            <div class='leading-tight'>
-                                <span class='text-sm font-medium'>{$displayState}</span><br>
-                                <span class='text-xs text-gray-500'>{$isCode}</span>
-                            </div>
-                        ");
-                    }
-                    return $displayState;
-                })
-                ->sortable()
-                ->searchable(query: function ($query, string $search) {
-                    return $query->where(function ($q) use ($search) {
-                        $q->where('assets.Asset_Code', 'like', "%{$search}%")
-                            ->orWhere('hardware.IS_Code', 'like', "%{$search}%");
-                    });
-                })
-                ->url(function (Assignment $record): ?string {
-                    return auth()->user()->can('view_assignment')
-                        ? \App\Filament\Resources\AssignmentResource::getUrl('view', [
-                            'record' => $record->id ?: "asset_" . $record->asset_id
-                        ])
-                        : null;
-                }),
-            TextColumn::make('asset.assetStatus.asset_status')
-                ->label(__('Status'))
-                ->badge()
-                ->color(fn($record) => match ($record->asset?->assetStatus?->asset_status) {
-                    'Active' => 'success',
-                    'Pending' => 'warning',
-                    'Lost', 'Stolen' => 'danger',
-                    'Disposing' => 'gray',
-                    default => 'info',
-                })
-                ->sortable()
-                ->searchable(query: function (Builder $query, string $search) {
-                    return $query->whereHas('asset.assetStatus', function ($q) use ($search) {
-                        $q->where('asset_status', 'like', "%{$search}%");
-                    });
-                }),
-            TextColumn::make('asset.hardware.hardwareType.hardware_type')
-                ->label(__('Hardware Type'))
-                ->searchable(query: function ($query, string $search) {
-                    return $query->where('hardware_types.hardware_type', 'like', "%{$search}%");
-                })
-                ->sortable()
-                ->placeholder(__('N/A')),
-            TextColumn::make('specifications')
-                ->label(__('Specifications'))
-                ->getStateUsing(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
-                ->limit(40)
-                ->tooltip(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
-                ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false)
-                ->searchable(query: fn($query, string $search) => $query->where('hardware.specifications', 'like', "%{$search}%")),
+        $resourceClass = static::resolveResourceClass($category);
+        $isComputer = $category === \App\Models\HardwareType::CATEGORY_COMPUTER;
+        $isTool = $category === \App\Models\HardwareType::CATEGORY_TOOL;
+
+        $indexColumn = TextColumn::make('index')
+            ->label(__('No'))
+            ->rowIndex();
+
+        $assetCodeColumn = TextColumn::make('asset.Asset_Code')
+            ->label(__('Asset Code'))
+            ->default(__('N/A'))
+            ->formatStateUsing(function ($state, $record) {
+                $displayState = $state ?: __('N/A');
+                $isCode = $record->asset?->hardware?->IS_Code;
+                if ($isCode) {
+                    return new \Illuminate\Support\HtmlString("
+                        <div class='leading-tight'>
+                            <span class='text-sm font-medium'>{$displayState}</span><br>
+                            <span class='text-xs text-gray-500'>{$isCode}</span>
+                        </div>
+                    ");
+                }
+                return $displayState;
+            })
+            ->sortable()
+            ->searchable(query: function ($query, string $search) {
+                return $query->where(function ($q) use ($search) {
+                    $q->where('assets.Asset_Code', 'like', "%{$search}%")
+                        ->orWhere('hardware.IS_Code', 'like', "%{$search}%");
+                });
+            })
+            ->url(function (Assignment $record) use ($resourceClass): ?string {
+                return auth()->user()->can('view_assignment')
+                    ? $resourceClass::getUrl('view', [
+                        'record' => $record->id ?: "asset_" . $record->asset_id
+                    ])
+                    : null;
+            });
+
+        $factoryColumn = TextColumn::make('asset_factory_name')
+            ->label(__('Factory'))
+            ->getStateUsing(fn ($record) => $record->asset_factory_name ?? $record->asset?->factory?->name)
+            ->badge()
+            ->color(fn (?string $state): string => match (true) {
+                empty($state) => 'gray',
+                str_contains(strtolower($state), 'factory 1') || str_contains(strtolower($state), 'xưởng 1') => 'info',
+                str_contains(strtolower($state), 'factory 2') || str_contains(strtolower($state), 'xưởng 2') => 'warning',
+                default => 'success',
+            })
+            ->placeholder(__('Unassigned'))
+            ->tooltip(__('Click to assign Factory'))
+            ->action(
+                TableAction::make('quick_assign_factory')
+                    ->modalHeading(__('Assign Factory'))
+                    ->modalWidth('sm')
+                    ->form([
+                        Select::make('factory_id')
+                            ->label(__('Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->default(fn (Assignment $record) => $record->asset?->factory_id)
+                            ->searchable()
+                            ->preload()
+                            ->nullable(),
+                    ])
+                    ->action(function (Assignment $record, array $data, \Livewire\Component $livewire): void {
+                        if ($asset = \App\Models\Asset::find($record->asset_id)) {
+                            $factoryId = !empty($data['factory_id']) ? (int) $data['factory_id'] : null;
+                            $asset->update(['factory_id' => $factoryId]);
+                            \App\Observers\AssetObserver::flushCaches();
+                            $livewire->dispatch('factory-updated');
+
+                            $factoryName = $factoryId
+                                ? (\App\Models\DeviceLocation::find($factoryId)?->name ?? (string) $factoryId)
+                                : __('Unassigned Factory');
+                            Notification::make()
+                                ->title(__('Moved to :factory', ['factory' => $factoryName]))
+                                ->success()
+                                ->send();
+                        }
+                    })
+            )
+            ->sortable(query: fn (Builder $query, string $direction) => $query->orderBy('_factory.name', $direction))
+            ->toggleable(isToggledHiddenByDefault: false);
+
+        $statusColumn = TextColumn::make('asset.assetStatus.asset_status')
+            ->label(__('Status'))
+            ->badge()
+            ->color(fn($record) => match ($record->asset?->assetStatus?->asset_status) {
+                'Active' => 'success',
+                'Pending' => 'warning',
+                'Lost', 'Stolen' => 'danger',
+                'Disposing' => 'gray',
+                default => 'info',
+            })
+            ->sortable()
+            ->searchable(query: function (Builder $query, string $search) {
+                return $query->whereHas('asset.assetStatus', function ($q) use ($search) {
+                    $q->where('asset_status', 'like', "%{$search}%");
+                });
+            });
+
+        $typeColumn = TextColumn::make('asset.hardware.hardwareType.hardware_type')
+            ->label($isTool ? __('Tool Type (CCDC)') : __('Hardware Type'))
+            ->badge($isTool)
+            ->color($isTool ? 'primary' : null)
+            ->searchable(query: function ($query, string $search) {
+                return $query->where('hardware_types.hardware_type', 'like', "%{$search}%");
+            })
+            ->sortable()
+            ->placeholder(__('N/A'));
+
+        $specsColumn = TextColumn::make('specifications')
+            ->label($isComputer ? __('Specifications') : __('Device Name / Specs'))
+            ->getStateUsing(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
+            ->limit($isComputer ? 32 : 40)
+            ->tooltip(fn($record) => $record->hw_specifications ?? $record->asset?->hardware?->specifications)
+            ->placeholder(__('N/A'))
+            ->toggleable(isToggledHiddenByDefault: false)
+            ->searchable(query: fn($query, string $search) => $query->where('hardware.specifications', 'like', "%{$search}%"));
+
+        $assignedToColumn = TextColumn::make('user.name')
+            ->label($isComputer ? __('Employee') : __('Assigned To'))
+            ->getStateUsing(function ($record) {
+                if ($record->user) {
+                    return $record->user->name;
+                }
+                $dept = $record->assigned_department ?: $record->asset_department ?: $record->asset?->department;
+                $loc = $record->assigned_location ?: $record->asset_area ?: $record->asset?->area;
+                if ($loc && $dept) {
+                    return "{$loc} — {$dept}";
+                }
+                return $loc ?: $dept ?: null;
+            })
+            ->formatStateUsing(function ($state, $record) {
+                if ($record->user) {
+                    $manv = $record->user->manv ? "<span class='text-xs text-gray-400'>({$record->user->manv})</span>" : "";
+                    $dept = $record->assigned_department ?: $record->user->department;
+                    $loc = $record->assigned_location ? " • {$record->assigned_location}" : "";
+                    $subLine = trim(($dept ?: '') . $loc);
+                    $subHtml = $subLine ? "<br><span class='text-xs text-gray-500'>" . e($subLine) . "</span>" : "";
+
+                    return new \Illuminate\Support\HtmlString("
+                        <div class='leading-tight'>
+                            <span class='text-sm font-medium'>" . e($record->user->name) . "</span> {$manv}
+                            {$subHtml}
+                        </div>
+                    ");
+                }
+
+                $dept = $record->assigned_department ?: $record->asset_department ?: $record->asset?->department;
+                $loc = $record->assigned_location ?: $record->asset_area ?: $record->asset?->area;
+
+                if (!$dept && !$loc) {
+                    return null;
+                }
+
+                $primary = e($loc ?: $dept);
+                $secondary = ($loc && $dept) ? "<br><span class='text-xs text-gray-500'>" . e($dept) . "</span>" : "";
+
+                return new \Illuminate\Support\HtmlString("
+                    <div class='leading-tight'>
+                        <span class='inline-flex items-center gap-1 text-sm font-medium text-primary-700 dark:text-primary-300'>{$primary}</span>
+                        {$secondary}
+                    </div>
+                ");
+            })
+            ->placeholder($isComputer ? __('N/A') : __('In Stock'))
+            ->searchable(query: function ($query, string $search) {
+                return $query->where(function ($q) use ($search) {
+                    $q->whereHas('user', fn($uq) => $uq->searchByTerm($search))
+                        ->orWhere('assignments.assigned_department', 'like', "%{$search}%")
+                        ->orWhere('assignments.assigned_location', 'like', "%{$search}%")
+                        ->orWhere('assets.department', 'like', "%{$search}%")
+                        ->orWhere('assets.area', 'like', "%{$search}%");
+                });
+            })
+            ->sortable(query: function (Builder $query, string $direction) {
+                return $query->orderByRaw("COALESCE(assignments.assigned_department, assets.department, '') {$direction}");
+            });
+
+        $columns = array_values(array_filter([
+            $indexColumn,
+            $assetCodeColumn,
+            ($isComputer || $isTool) ? $typeColumn : null,
+            $specsColumn,
+            $assignedToColumn,
+            $factoryColumn,
+        ]));
+
+        if ($isComputer) {
+            $columns = array_merge($columns, [
             TextColumn::make('ram')
                 ->label(__('RAM'))
                 ->getStateUsing(function ($record) {
@@ -183,7 +329,7 @@ class AssignmentTable
                     return is_numeric($ram) ? "{$ram}GB" : $ram;
                 })
                 ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false)
+                ->toggleable(isToggledHiddenByDefault: true)
                 ->searchable(query: fn($query, string $search) => $query->where('hardware.ram', 'like', "%{$search}%")),
             TextColumn::make('storage')
                 ->label(__('Storage'))
@@ -226,7 +372,7 @@ class AssignmentTable
                 ->color('gray')
                 ->listWithLineBreaks()
                 ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false)
+                ->toggleable(isToggledHiddenByDefault: true)
                 ->searchable(query: fn($query, string $search) => $query->where(function ($q) use ($search) {
                     $q->where('hardware.storage_capacity', 'like', "%{$search}%")
                         ->orWhere('hardware.storage_type', 'like', "%{$search}%");
@@ -235,7 +381,7 @@ class AssignmentTable
                 ->label(__('OS'))
                 ->getStateUsing(fn($record) => $record->hw_os ?? $record->asset?->hardware?->os)
                 ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false)
+                ->toggleable(isToggledHiddenByDefault: true)
                 ->searchable(query: fn($query, string $search) => $query->where('hardware.os', 'like', "%{$search}%")),
             TextColumn::make('installed_software')
                 ->label(__('Antivirus'))
@@ -258,7 +404,7 @@ class AssignmentTable
                 ->badge()
                 ->separator(',')
                 ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false)
+                ->toggleable(isToggledHiddenByDefault: true)
                 ->searchable(query: function (Builder $query, string $search) {
                     return $query->whereHas('asset.hardware.installedSoftwareRecords', function ($q) use ($search) {
                         $q->where('software_name', 'like', "%{$search}%")
@@ -266,7 +412,7 @@ class AssignmentTable
                     });
                 }),
             TextColumn::make('bitlocker_status')
-                ->label(__('BitLocker Status1'))
+                ->label(__('BitLocker Status'))
                 ->getStateUsing(function ($record) {
                     $hardware = $record->asset?->hardware;
                     if (!$hardware) {
@@ -295,29 +441,6 @@ class AssignmentTable
                     }
                     return $resolved['reason'] ? __('Reason') . ': ' . $resolved['reason'] : null;
                 })
-                ->description(function ($record) {
-                    $hardware = $record->asset?->hardware;
-                    if (!$hardware) {
-                        return null;
-                    }
-                    $resolved = $hardware->resolveEffectiveBitlockerDisplay($record->asset?->asset_status);
-                    if ($resolved['status'] === 'enabled') {
-                        if (!$resolved['drives_summary']) {
-                            return null;
-                        }
-                        $safeSummary = e($resolved['drives_summary']);
-                        return new \Illuminate\Support\HtmlString(
-                            "<span class='text-xs font-medium text-emerald-600 dark:text-emerald-400 leading-tight block mt-0.5'>{$safeSummary}</span>"
-                        );
-                    }
-                    if (empty($resolved['reason'])) {
-                        return null;
-                    }
-                    $limited = e(\Illuminate\Support\Str::limit($resolved['reason'], 32));
-                    return new \Illuminate\Support\HtmlString(
-                        "<span class='text-xs italic text-amber-600 dark:text-amber-400 leading-tight block mt-0.5'>{$limited}</span>"
-                    );
-                })
                 ->sortable(query: fn($query, string $direction) => $query->orderBy('hardware.bitlocker_status', $direction))
                 ->toggleable(isToggledHiddenByDefault: false),
             TextColumn::make('bitlocker_recovery_key')
@@ -336,32 +459,12 @@ class AssignmentTable
                 ->extraAttributes(['class' => 'whitespace-pre-line font-mono text-xs'])
                 ->placeholder(__('N/A'))
                 ->toggleable(isToggledHiddenByDefault: true),
-            TextColumn::make('user.name')
-                ->label(__('Employee'))
-                ->formatStateUsing(function ($state, $record) {
-                    if (!$record->user)
-                        return __('N/A');
-                    $manv = $record->user->manv ? "<span class='text-xs text-gray-400'>({$record->user->manv})</span>" : "";
-                    $dept = $record->user->department ? "<br><span class='text-xs text-gray-500'>{$record->user->department}</span>" : "";
+        ]);
+        }
 
-                    return new \Illuminate\Support\HtmlString("
-            <div class='leading-tight'>
-                <span class='text-sm font-medium'>{$state}</span> {$manv}
-                {$dept}
-            </div>
-        ");
-                })
-                ->searchable(query: function ($query, string $search) {
-                    return $query->whereHas('user', fn($q) => $q->searchByTerm($search));
-                })
-                ->sortable(query: function (Builder $query, string $direction) {
-                    return $query->orderBy(
-                        \App\Models\User::select('department')
-                            ->whereColumn('users.id', 'assignments.employee_id')
-                            ->limit(1),
-                        $direction
-                    );
-                }),
+        $columns[] = $statusColumn;
+
+        $columns = array_merge($columns, [
             TextColumn::make('lifecycle_status')
                 ->label(__('Lifecycle Status'))
                 ->tooltip(__('Lifecycle Status is determined by the asset type and lifecycle dates'))
@@ -449,7 +552,7 @@ class AssignmentTable
                 })
                 ->badge()
                 ->placeholder(__('N/A'))
-                ->toggleable(isToggledHiddenByDefault: false),
+                ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('start_date')
                 ->label(__('Receive Date'))
                 ->date(__('date_format'))
@@ -480,71 +583,157 @@ class AssignmentTable
                 })
                 ->toggleable(isToggledHiddenByDefault: true)
                 ->placeholder(__('N/A')),
-        ];
+        ]);
+
+        return $columns;
     }
 
-    protected static function getFilters(): array
+    protected static function getFilters(string $category = \App\Models\HardwareType::CATEGORY_COMPUTER): array
     {
-        return [
-            SelectFilter::make('hardware_type')
-                ->label(__('Filter by Hardware Type'))
-                ->indicator(__('Hardware Type'))
+        $isComputer = $category === \App\Models\HardwareType::CATEGORY_COMPUTER;
+        $isMonitor = $category === \App\Models\HardwareType::CATEGORY_MONITOR;
+
+        $filters = [
+            SelectFilter::make('assignment_state')
+                ->label(__('Assignment State'))
+                ->indicator(__('Assignment State'))
+                ->options([
+                    'assigned' => __('Assigned'),
+                    'assigned_user' => __('Assigned to Employee'),
+                    'assigned_dept' => __('Assigned to Dept / Area'),
+                    'in_stock' => __('In Stock (Unassigned)'),
+                ])
+                ->query(function (Builder $query, array $data): Builder {
+                    $val = $data['value'] ?? null;
+                    if (empty($val)) {
+                        return $query;
+                    }
+
+                    $hasEmployee = fn (Builder $q) => $q->whereNotNull('assignments.employee_id')->where('assignments.employee_id', '!=', '');
+                    $hasDeptOrLoc = fn (Builder $q) => $q->where(function (Builder $dq) {
+                        $dq->where(fn (Builder $sq) => $sq->whereNotNull('assignments.assigned_department')->where('assignments.assigned_department', '!=', ''))
+                            ->orWhere(fn (Builder $sq) => $sq->whereNotNull('assignments.assigned_location')->where('assignments.assigned_location', '!=', ''))
+                            ->orWhere(fn (Builder $sq) => $sq->whereNotNull('assets.department')->where('assets.department', '!=', ''))
+                            ->orWhere(fn (Builder $sq) => $sq->whereNotNull('assets.area')->where('assets.area', '!=', ''));
+                    });
+
+                    return match ($val) {
+                        'assigned' => $query->where(function (Builder $q) use ($hasEmployee, $hasDeptOrLoc) {
+                            $hasEmployee($q);
+                            $q->orWhere(fn (Builder $dq) => $hasDeptOrLoc($dq));
+                        }),
+                        'assigned_user' => $hasEmployee($query),
+                        'assigned_dept' => $query->where(function (Builder $q) {
+                            $q->whereNull('assignments.employee_id')->orWhere('assignments.employee_id', '');
+                        })->where(fn (Builder $q) => $hasDeptOrLoc($q)),
+                        'in_stock' => $query->where(function (Builder $q) {
+                            $q->whereNull('assignments.employee_id')->orWhere('assignments.employee_id', '');
+                        })->where(function (Builder $q) {
+                            $q->where(fn (Builder $nq) => $nq->whereNull('assignments.assigned_department')->orWhere('assignments.assigned_department', ''))
+                                ->where(fn (Builder $nq) => $nq->whereNull('assignments.assigned_location')->orWhere('assignments.assigned_location', ''))
+                                ->where(fn (Builder $nq) => $nq->whereNull('assets.department')->orWhere('assets.department', ''))
+                                ->where(fn (Builder $nq) => $nq->whereNull('assets.area')->orWhere('assets.area', ''));
+                        }),
+                        default => $query,
+                    };
+                }),
+            SelectFilter::make('employee_id')
+                ->label(__('Assigned Employee'))
+                ->indicator(__('Employee'))
+                ->searchable()
+                ->getSearchResultsUsing(fn (string $search) => \App\Models\User::searchByTerm($search)
+                    ->get()
+                    ->mapWithKeys(fn ($user) => [$user->manv => \App\Models\User::toSelectOption($user)])
+                    ->toArray())
+                ->getOptionLabelUsing(function ($value): ?string {
+                    $user = \App\Models\User::where('manv', $value)->first();
+                    return $user ? \App\Models\User::toSelectOption($user) : null;
+                })
+                ->query(function (Builder $query, array $data): Builder {
+                    $val = $data['value'] ?? null;
+                    if (empty($val)) {
+                        return $query;
+                    }
+                    return $query->where('assignments.employee_id', $val);
+                }),
+            SelectFilter::make('factory_id')
+                ->label(__('Factory / Location'))
+                ->indicator(__('Factory'))
                 ->searchable()
                 ->preload()
-                ->options(fn() => \Illuminate\Support\Facades\Cache::remember(
-                    'filter_hardware_type_options',
-                    3600,
-                    fn() => \App\Models\HardwareType::whereHas('hardware.asset.assignments')
-                        ->orderBy('hardware_type')
-                        ->pluck('hardware_type', 'id')
-                        ->toArray()
-                ))
+                ->options(fn () => \App\Models\DeviceLocation::getSelectOptions() + ['__unassigned__' => __('Unassigned Factory')])
+                ->query(function (Builder $query, array $data): Builder {
+                    $val = $data['value'] ?? null;
+                    if (empty($val)) {
+                        return $query;
+                    }
+                    if ($val === '__unassigned__') {
+                        return $query->whereNull('assets.factory_id');
+                    }
+                    return $query->where('assets.factory_id', (int) $val);
+                }),
+        ];
+
+        if (!$isMonitor) {
+            $filters[] = SelectFilter::make('hardware_type')
+                ->label($category === \App\Models\HardwareType::CATEGORY_TOOL ? __('Tool Type (CCDC)') : __('Hardware Type'))
+                ->indicator($category === \App\Models\HardwareType::CATEGORY_TOOL ? __('Tool Type') : __('Hardware Type'))
+                ->searchable()
+                ->preload()
+                ->options(fn () => \App\Models\HardwareType::getOptionsByCategory($category))
                 ->query(function (Builder $query, array $data): Builder {
                     if (empty($data['value'])) {
                         return $query;
                     }
 
                     return $query->where('hardware.hardware_type', $data['value']);
-                }),
-            SelectFilter::make('department')
-                ->label(__('Filter by Department'))
-                ->indicator(__('Department'))
-                ->searchable()
-                ->preload()
-                ->options(fn() => \Illuminate\Support\Facades\Cache::remember(
-                    'filter_department_options',
-                    3600,
-                    fn() => \App\Models\User::whereHas('assignments')
-                        ->whereNotNull('department')
-                        ->where('department', '!=', '')
-                        ->distinct()
-                        ->orderBy('department')
-                        ->pluck('department', 'department')
-                        ->toArray()
-                ))
-                ->query(function (Builder $query, array $data): Builder {
-                    if (empty($data['value'])) {
-                        return $query;
-                    }
+                });
+        }
 
-                    return $query->whereHas('user', fn(Builder $userQuery) => $userQuery->where('department', $data['value']));
-                }),
-            SelectFilter::make('lifecycle_status')
-                ->label(__('Filter by Lifecycle Status'))
-                ->indicator(__('Lifecycle Status'))
-                ->options(\App\Models\Lifecycle::getLifecycleStatusOptions())
-                ->query(function (Builder $query, array $data): Builder {
-                    if (empty($data['value'])) {
-                        return $query;
-                    }
+        $filters[] = SelectFilter::make('department')
+            ->label(__('Department'))
+            ->indicator(__('Department'))
+            ->searchable()
+            ->preload()
+            ->options(fn () => \Illuminate\Support\Facades\Cache::remember(
+                'filter_department_options',
+                300,
+                function (): array {
+                    $opts = \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions();
+                    return array_combine($opts, $opts);
+                }
+            ))
+            ->query(function (Builder $query, array $data): Builder {
+                if (empty($data['value'])) {
+                    return $query;
+                }
 
-                    return $query->whereHas(
-                        'asset.lifecycle',
-                        fn(Builder $lifecycleQuery) => $lifecycleQuery->withLifecycleStatus($data['value'])
-                    );
-                }),
-            SelectFilter::make('installed_software')
-                ->label(__('Filter by Antivirus'))
+                $dept = $data['value'];
+                return $query->where(function (Builder $q) use ($dept) {
+                    $q->whereHas('user', fn(Builder $userQuery) => $userQuery->where('department', $dept))
+                        ->orWhere('assignments.assigned_department', $dept)
+                        ->orWhere('assets.department', $dept);
+                });
+            });
+
+        $filters[] = SelectFilter::make('lifecycle_status')
+            ->label(__('Lifecycle Status'))
+            ->indicator(__('Lifecycle Status'))
+            ->options(\App\Models\Lifecycle::getLifecycleStatusOptions())
+            ->query(function (Builder $query, array $data): Builder {
+                if (empty($data['value'])) {
+                    return $query;
+                }
+
+                return $query->whereHas(
+                    'asset.lifecycle',
+                    fn(Builder $lifecycleQuery) => $lifecycleQuery->withLifecycleStatus($data['value'])
+                );
+            });
+
+        if ($isComputer) {
+            $filters[] = SelectFilter::make('installed_software')
+                ->label(__('Antivirus'))
                 ->indicator(__('Antivirus'))
                 ->searchable()
                 ->preload()
@@ -569,9 +758,10 @@ class AssignmentTable
                     return $query->whereHas('asset.hardware.installedSoftwareRecords', function (Builder $swQuery) use ($data) {
                         $swQuery->where('software_name', $data['value']);
                     });
-                }),
-            SelectFilter::make('bitlocker_status')
-                ->label(__('Filter by BitLocker Status'))
+                });
+
+            $filters[] = SelectFilter::make('bitlocker_status')
+                ->label(__('BitLocker'))
                 ->indicator(__('BitLocker'))
                 ->options([
                     'enabled' => __('Enabled'),
@@ -624,14 +814,57 @@ class AssignmentTable
                     }
 
                     return $query->where('hardware.bitlocker_status', $value);
-                }),
-        ];
+                });
+        }
+
+        return $filters;
     }
 
-    protected static function getBulkActions(): array
+    protected static function getBulkActions(string $category = \App\Models\HardwareType::CATEGORY_COMPUTER): array
     {
+        $allowDept = in_array($category, [
+            \App\Models\HardwareType::CATEGORY_MONITOR,
+            \App\Models\HardwareType::CATEGORY_TOOL,
+        ], true);
+
         return [
             BulkActionGroup::make([
+                BulkAction::make('move_to_factory')
+                    ->label(__('Move to Factory'))
+                    ->icon('heroicon-o-building-office-2')
+                    ->color('primary')
+                    ->deselectRecordsAfterCompletion()
+                    ->form([
+                        Select::make('factory_id')
+                            ->label(__('Destination Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->required(),
+                    ])
+                    ->action(function (\Illuminate\Support\Collection $records, array $data, \Livewire\Component $livewire): void {
+                        $assetIds = $records->pluck('asset_id')->filter()->unique()->values()->all();
+                        if (empty($assetIds)) {
+                            return;
+                        }
+
+                        $factoryId = (int) $data['factory_id'];
+                        $factoryName = \App\Models\DeviceLocation::find($factoryId)?->name ?? (string) $factoryId;
+
+                        \App\Models\Asset::whereIn('id', $assetIds)->update([
+                            'factory_id' => $factoryId,
+                            'updated_at' => now(),
+                        ]);
+
+                        \App\Observers\AssetObserver::flushCaches();
+                        $livewire->dispatch('factory-updated');
+
+                        Notification::make()
+                            ->title(__('Moved to :factory', ['factory' => $factoryName]))
+                            ->body(__('Updated factory for :count selected assets.', ['count' => count($assetIds)]))
+                            ->success()
+                            ->send();
+                    }),
                 BulkAction::make('print_qr_labels')
                     ->label(__('Print QR Labels'))
                     ->icon('heroicon-o-qr-code')
@@ -652,10 +885,10 @@ class AssignmentTable
                     ->label(__('Export Selected Assignments'))
                     ->icon('heroicon-o-document-arrow-down')
                     ->color('success')
-                    ->action(function (\Illuminate\Support\Collection $records) {
+                    ->action(function (\Illuminate\Support\Collection $records) use ($category) {
                         return \Maatwebsite\Excel\Facades\Excel::download(
-                            new \App\Exports\AssignmentReportExport($records),
-                            'selected_assignments_' . date('Y-m-d_H-i-s') . '.xlsx'
+                            new \App\Exports\AssignmentReportExport($records, $category),
+                            "selected_{$category}_" . date('Y-m-d_H-i-s') . '.xlsx'
                         );
                     }),
                 BulkAction::make('create_maintenance_plan')
@@ -758,9 +991,12 @@ class AssignmentTable
                             $hardwareType = e($record->asset?->hardware?->hardwareType?->hardware_type ?? __('N/A'));
                             $specs = e(\Illuminate\Support\Str::limit($record->asset?->hardware?->specifications ?? __('N/A'), 50));
 
+                            $holderLabel = $record->display_holder;
                             $employeeName = $record->user
                                 ? e($record->user->name) . ($record->user->manv ? " (" . e($record->user->manv) . ")" : "")
-                                : "<span class='text-gray-400'>" . e(__('Unassigned / In Stock')) . "</span>";
+                                : ($holderLabel
+                                    ? "<span class='text-primary-700 dark:text-primary-300 font-medium'>" . e($holderLabel) . "</span>"
+                                    : "<span class='text-gray-400'>" . e(__('In Stock')) . "</span>");
 
                             $status = e($record->asset?->assetStatus?->asset_status ?? __('N/A'));
                             $stt = $index + 1;
@@ -877,12 +1113,38 @@ class AssignmentTable
                     ->deselectRecordsAfterCompletion()
                     ->requiresConfirmation()
                     ->form([
+                        \Filament\Forms\Components\Radio::make('target_type')
+                            ->label(__('Assign To'))
+                            ->options([
+                                'employee' => __('Employee'),
+                                'department' => __('Department / Area'),
+                            ])
+                            ->default('employee')
+                            ->inline()
+                            ->live()
+                            ->visible($allowDept),
+                        Select::make('factory_id')
+                            ->label(__('Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->nullable(),
                         Select::make('employee_id')
-                            ->label(__('Assign To Employee'))
+                            ->label($allowDept ? __('Employee / Recipient Custodian') : __('Assign To Employee'))
                             ->searchable()
                             ->getSearchResultsUsing(fn(string $search): array => static::searchEmployees($search))
                             ->getOptionLabelUsing(fn($value): ?string => static::getEmployeeOptionLabel($value))
-                            ->required(),
+                            ->required(fn (\Filament\Forms\Get $get) => !$allowDept || ($get('target_type') ?? 'employee') === 'employee'),
+                        \Filament\Forms\Components\TextInput::make('assigned_department')
+                            ->label(__('Department'))
+                            ->placeholder(__('e.g., Carseat, Airbag, Office, MIC...'))
+                            ->datalist(fn () => \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions())
+                            ->visible(fn (\Filament\Forms\Get $get) => $allowDept && ($get('target_type') ?? 'employee') === 'department')
+                            ->required(fn (\Filament\Forms\Get $get) => $allowDept && ($get('target_type') ?? 'employee') === 'department'),
+                        \Filament\Forms\Components\TextInput::make('assigned_location')
+                            ->label(__('Area / Position / Line'))
+                            ->placeholder(__('e.g., Line 1, QC Table, Meeting Room...'))
+                            ->visible($allowDept),
                         DatePicker::make('start_date')
                             ->label(__('Assignment Start Date'))
                             ->default(now())
@@ -898,50 +1160,77 @@ class AssignmentTable
                     ->action(function (\Illuminate\Database\Eloquent\Collection $records, array $data) {
                         DB::beginTransaction();
                         try {
-                            $targetUser = User::where('manv', $data['employee_id'])->first();
-                            if (!$targetUser) {
+                            $targetUser = !empty($data['employee_id'])
+                                ? User::where('manv', $data['employee_id'])->first()
+                                : null;
+                            if (!empty($data['employee_id']) && !$targetUser) {
                                 throw new \Exception('Target employee not found.');
                             }
 
-                            $toUserName = $targetUser->name;
+                            $assignedDept = $data['assigned_department'] ?? ($targetUser?->department ?: null);
+                            $assignedLoc = $data['assigned_location'] ?? null;
+
+                            if (!$targetUser && empty($assignedDept) && empty($assignedLoc)) {
+                                throw new \Exception('Please select a target employee or department / area.');
+                            }
+
+                            $toUserName = $targetUser
+                                ? $targetUser->name
+                                : trim(($assignedDept ?? '') . ($assignedLoc ? " — {$assignedLoc}" : ''));
                             $reason = $data['reason'] ?? __('No reason provided');
                             $activeStatus = AssignmentStatus::findByEnglishName('Active');
 
                             $newAssignmentIds = [];
 
                             foreach ($records as $record) {
-                                // 1. If there's an existing assignment that is a "dummy" warehouse assignment, end it
-                                if ($record->id !== null && empty($record->employee_id)) {
+                                if ($asset = $record->asset) {
+                                    $updates = [];
+                                    if (!empty($data['factory_id'])) {
+                                        $updates['factory_id'] = (int) $data['factory_id'];
+                                    }
+                                    if (!empty($assignedDept)) {
+                                        $updates['department'] = $assignedDept;
+                                    }
+                                    if ($assignedLoc !== null) {
+                                        $updates['area'] = $assignedLoc;
+                                    }
+                                    if (!empty($updates)) {
+                                        $asset->update($updates);
+                                    }
+                                }
+
+                                // 1. If there's an existing assignment without holder, end it
+                                if ($record->id !== null && !AssignmentActionVisibility::hasHolder($record)) {
                                     $record->update([
                                         'end_date' => now(),
                                     ]);
                                 }
 
-                                // 2. Create the NEW active assignment for the employee
+                                // 2. Create the NEW active assignment
                                 $newAssignment = Assignment::create([
                                     'asset_id' => $record->asset_id,
-                                    'employee_id' => $data['employee_id'],
+                                    'employee_id' => $data['employee_id'] ?? null,
+                                    'assigned_department' => $assignedDept,
+                                    'assigned_location' => $assignedLoc,
                                     'assignment_status' => $activeStatus->id,
                                     'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
                                     'remarks' => $reason,
                                 ]);
 
-                                // Sync Asset Status
                                 \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
 
                                 $newAssignmentIds[] = $newAssignment->id;
                             }
 
                             if (!empty($newAssignmentIds)) {
-                                // 3. Create ONE Handover (Outbound) for all these new assignments
                                 $handoverService = app(\App\Services\HandoverService::class);
                                 $handoverService->createHandover(
-                                    $targetUser->id, // Recipient is Employee
+                                    $targetUser?->id,
                                     'Outbound',
                                     "Bàn giao từ kho IT cho {$toUserName}. Lý do: {$reason}",
                                     $newAssignmentIds,
                                     null,
-                                    auth()->id() // Transferor = The Admin
+                                    auth()->id()
                                 );
                             }
 
@@ -969,6 +1258,12 @@ class AssignmentTable
                     ->deselectRecordsAfterCompletion()
                     ->requiresConfirmation()
                     ->form([
+                        Select::make('factory_id')
+                            ->label(__('Return to Factory / Warehouse'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->nullable(),
                         Textarea::make('reason')
                             ->label(__('Reason / Condition Notes'))
                             ->placeholder(__('e.g., Broken, Employee resigned, etc.'))
@@ -981,23 +1276,30 @@ class AssignmentTable
                             $reason = $data['reason'] ?? __('No reason provided');
                             $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
 
-                            // Group records by employee_id so we generate one handover per person
-                            $recordsByEmployee = $records->groupBy('employee_id');
+                            $recordsByHolder = $records->groupBy(fn (Assignment $r) => $r->employee_id ?: ('dept_' . ($r->assigned_department ?? 'none')));
 
                             $handoverService = app(\App\Services\HandoverService::class);
 
-                            foreach ($recordsByEmployee as $employeeId => $employeeRecords) {
-                                $fromUser = User::where('manv', $employeeId)->first();
-                                $fromUserName = $fromUser ? $fromUser->name : __('Unknown');
+                            foreach ($recordsByHolder as $holderKey => $holderRecords) {
+                                $first = $holderRecords->first();
+                                $fromUser = !empty($first?->employee_id) ? User::where('manv', $first->employee_id)->first() : null;
+                                $fromUserName = $fromUser ? $fromUser->name : ($first?->display_holder ?? __('Unknown'));
 
                                 $oldAssignmentIds = [];
 
-                                foreach ($employeeRecords as $record) {
-                                    if ($record->id === null || empty($record->employee_id) || $record->assignment_status === $inactiveStatus->id) {
-                                        continue; // skip unassigned or already inactive records
+                                foreach ($holderRecords as $record) {
+                                    if ($record->id === null || !AssignmentActionVisibility::hasHolder($record) || $record->assignment_status === $inactiveStatus->id) {
+                                        continue;
                                     }
 
-                                    // 1. End the current assignment
+                                    if ($asset = $record->asset) {
+                                        $assetUpdates = ['department' => null, 'area' => null];
+                                        if (!empty($data['factory_id'])) {
+                                            $assetUpdates['factory_id'] = (int) $data['factory_id'];
+                                        }
+                                        $asset->update($assetUpdates);
+                                    }
+
                                     $record->update([
                                         'assignment_status' => $inactiveStatus->id,
                                         'end_date' => now(),
@@ -1005,28 +1307,27 @@ class AssignmentTable
 
                                     $oldAssignmentIds[] = $record->id;
 
-                                    // 2. Create a NEW empty assignment for the Warehouse so it shows as "Không gán cho ai"
                                     $newAssignment = Assignment::create([
                                         'asset_id' => $record->asset_id,
                                         'employee_id' => null,
+                                        'assigned_department' => null,
+                                        'assigned_location' => null,
                                         'assignment_status' => $inactiveStatus->id,
                                         'start_date' => now()->format('Y-m-d'),
                                         'remarks' => __('Returned to IT Warehouse') . ". " . $reason,
                                     ]);
 
-                                    // Sync Asset Status
                                     \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
                                 }
 
                                 if (!empty($oldAssignmentIds)) {
-                                    // 3. Create Handover (Inbound) attached to all ended assignments of this user
                                     $handoverService->createHandover(
-                                        null, // Recipient is IT (Admin)
+                                        null,
                                         'Inbound',
                                         "Thu hồi về kho IT từ {$fromUserName}. Lý do: {$reason}",
                                         $oldAssignmentIds,
                                         null,
-                                        $fromUser ? $fromUser->id : null // transferor_id = Employee
+                                        $fromUser ? $fromUser->id : null
                                     );
                                 }
                             }
@@ -1055,8 +1356,24 @@ class AssignmentTable
                     ->deselectRecordsAfterCompletion()
                     ->requiresConfirmation()
                     ->form([
+                        \Filament\Forms\Components\Radio::make('target_type')
+                            ->label(__('Transfer To'))
+                            ->options([
+                                'employee' => __('Employee'),
+                                'department' => __('Department / Area'),
+                            ])
+                            ->default('employee')
+                            ->inline()
+                            ->live()
+                            ->visible($allowDept),
+                        Select::make('factory_id')
+                            ->label(__('Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->nullable(),
                         Select::make('employee_id')
-                            ->label(__('To Employee'))
+                            ->label($allowDept ? __('To Employee / Custodian') : __('To Employee'))
                             ->placeholder(__('Select from registered employees'))
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search): array {
@@ -1079,7 +1396,17 @@ class AssignmentTable
                                 }
                                 return $label;
                             })
-                            ->required(),
+                            ->required(fn (\Filament\Forms\Get $get) => !$allowDept || ($get('target_type') ?? 'employee') === 'employee'),
+                        \Filament\Forms\Components\TextInput::make('assigned_department')
+                            ->label(__('To Department'))
+                            ->placeholder(__('e.g., Carseat, Airbag, Office, MIC...'))
+                            ->datalist(fn () => \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions())
+                            ->visible(fn (\Filament\Forms\Get $get) => $allowDept && ($get('target_type') ?? 'employee') === 'department')
+                            ->required(fn (\Filament\Forms\Get $get) => $allowDept && ($get('target_type') ?? 'employee') === 'department'),
+                        \Filament\Forms\Components\TextInput::make('assigned_location')
+                            ->label(__('To Area / Position / Line'))
+                            ->placeholder(__('e.g., Line 1, QC Table, Meeting Room...'))
+                            ->visible($allowDept),
                         Select::make('transfer_type')
                             ->label(__('Transfer Order Type'))
                             ->options([
@@ -1102,34 +1429,60 @@ class AssignmentTable
                     ->action(function (\Illuminate\Database\Eloquent\Collection $records, array $data) {
                         DB::beginTransaction();
                         try {
-                            $targetUser = User::where('manv', $data['employee_id'])->first();
-                            if (!$targetUser) {
+                            $targetUser = !empty($data['employee_id'])
+                                ? User::where('manv', $data['employee_id'])->first()
+                                : null;
+                            if (!empty($data['employee_id']) && !$targetUser) {
                                 throw new \Exception('Target employee not found.');
                             }
 
-                            $toUserName = $targetUser->name;
+                            $assignedDept = $data['assigned_department'] ?? ($targetUser?->department ?: null);
+                            $assignedLoc = $data['assigned_location'] ?? null;
+
+                            if (!$targetUser && empty($assignedDept) && empty($assignedLoc)) {
+                                throw new \Exception('Please select a target employee or department / area.');
+                            }
+
+                            $toUserName = $targetUser
+                                ? $targetUser->name
+                                : trim(($assignedDept ?? '') . ($assignedLoc ? " — {$assignedLoc}" : ''));
                             $reason = $data['reason'] ?? __('No reason provided');
                             $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
                             $activeStatus = AssignmentStatus::findByEnglishName('Active');
 
                             $handoverService = app(\App\Services\HandoverService::class);
 
-                            // Group records by sender (employee_id) so we create a distinct transfer protocol for each sender to the recipient
-                            $recordsBySender = $records->groupBy('employee_id');
+                            $recordsBySender = $records->groupBy(fn (Assignment $r) => $r->employee_id ?: ('dept_' . ($r->assigned_department ?? 'none')));
 
-                            foreach ($recordsBySender as $senderId => $senderRecords) {
-                                $fromUser = User::where('manv', $senderId)->first();
-                                $fromUserName = $fromUser ? $fromUser->name : __('Unknown');
+                            foreach ($recordsBySender as $senderKey => $senderRecords) {
+                                $first = $senderRecords->first();
+                                $fromUser = !empty($first?->employee_id) ? User::where('manv', $first->employee_id)->first() : null;
+                                $fromUserName = $fromUser ? $fromUser->name : ($first?->display_holder ?? __('Unknown'));
 
                                 $newAssignmentIds = [];
                                 $oldAssignmentIds = [];
 
                                 foreach ($senderRecords as $record) {
-                                    if ($record->id === null || empty($record->employee_id) || $record->assignment_status === $inactiveStatus->id) {
-                                        continue; // skip unassigned or already inactive records
+                                    if ($record->id === null || !AssignmentActionVisibility::hasHolder($record) || $record->assignment_status === $inactiveStatus->id) {
+                                        continue;
                                     }
 
-                                    // 1. End current assignment
+                                    if ($asset = $record->asset) {
+                                        $assetUpdates = [];
+                                        if (!empty($data['factory_id'])) {
+                                            $assetUpdates['factory_id'] = (int) $data['factory_id'];
+                                        }
+                                        if (!empty($assignedDept)) {
+                                            $assetUpdates['department'] = $assignedDept;
+                                        }
+                                        if ($assignedLoc !== null) {
+                                            $assetUpdates['area'] = $assignedLoc;
+                                        }
+                                        if (!empty($assetUpdates)) {
+                                            $asset->update($assetUpdates);
+                                        }
+                                    }
+
                                     $record->update([
                                         'assignment_status' => $inactiveStatus->id,
                                         'end_date' => now(),
@@ -1137,34 +1490,35 @@ class AssignmentTable
                                     $oldAssignmentIds[] = $record->id;
 
                                     if ($data['transfer_type'] === 'direct') {
-                                        // 2. Create the NEW active assignment for target employee
                                         $newAssignment = Assignment::create([
                                             'asset_id' => $record->asset_id,
-                                            'employee_id' => $data['employee_id'],
+                                            'employee_id' => $data['employee_id'] ?? null,
+                                            'assigned_department' => $assignedDept,
+                                            'assigned_location' => $assignedLoc,
                                             'assignment_status' => $activeStatus->id,
                                             'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
                                             'remarks' => $reason,
                                         ]);
 
-                                        // Sync Asset Status
                                         \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($newAssignment);
                                         $newAssignmentIds[] = $newAssignment->id;
                                     } else {
-                                        // Indirect via Warehouse
-                                        // 2a. Create Warehouse assignment
                                         $warehouseAssignment = Assignment::create([
                                             'asset_id' => $record->asset_id,
                                             'employee_id' => null,
+                                            'assigned_department' => null,
+                                            'assigned_location' => null,
                                             'assignment_status' => $inactiveStatus->id,
                                             'start_date' => now()->format('Y-m-d'),
                                             'remarks' => __('Returned to IT Warehouse') . ". " . $reason,
                                         ]);
                                         \App\Helpers\StatusSynchronizationHelper::syncAssetStatusFromAssignment($warehouseAssignment);
 
-                                        // 2b. Create target employee assignment
                                         $newAssignment = Assignment::create([
                                             'asset_id' => $record->asset_id,
-                                            'employee_id' => $data['employee_id'],
+                                            'employee_id' => $data['employee_id'] ?? null,
+                                            'assigned_department' => $assignedDept,
+                                            'assigned_location' => $assignedLoc,
                                             'assignment_status' => $activeStatus->id,
                                             'start_date' => Carbon::parse($data['start_date'])->format('Y-m-d'),
                                             'remarks' => $reason,
@@ -1174,11 +1528,10 @@ class AssignmentTable
                                     }
                                 }
 
-                                // 3. Create handover protocol(s)
                                 if ($data['transfer_type'] === 'direct') {
                                     if (!empty($newAssignmentIds)) {
                                         $handoverService->createHandover(
-                                            $targetUser->id,
+                                            $targetUser?->id,
                                             'Transfer',
                                             "Điều chuyển trực tiếp từ {$fromUserName} sang {$toUserName}. Lý do: {$reason}",
                                             $newAssignmentIds,
@@ -1187,7 +1540,6 @@ class AssignmentTable
                                         );
                                     }
                                 } else {
-                                    // Indirect: 1 Inbound + 1 Outbound
                                     if (!empty($oldAssignmentIds)) {
                                         $handoverService->createHandover(
                                             null,
@@ -1200,7 +1552,7 @@ class AssignmentTable
                                     }
                                     if (!empty($newAssignmentIds)) {
                                         $handoverService->createHandover(
-                                            $targetUser->id,
+                                            $targetUser?->id,
                                             'Outbound',
                                             "Bàn giao từ kho IT cho {$toUserName}. Lý do: {$reason}",
                                             $newAssignmentIds,
@@ -1232,20 +1584,47 @@ class AssignmentTable
         ];
     }
 
-    protected static function getActions(): array
+    protected static function getActions(string $category = \App\Models\HardwareType::CATEGORY_COMPUTER): array
     {
+        $resourceClass = static::resolveResourceClass($category);
+
         return [
             ActionGroup::make([
                 ViewAction::make()
                     ->label(__('View Detailed Hardware'))
-                    ->url(fn(Assignment $record) => \App\Filament\Resources\AssignmentResource::getUrl('view', [
+                    ->url(fn(Assignment $record) => $resourceClass::getUrl('view', [
                         'record' => $record->id ?: "asset_" . $record->asset_id
                     ])),
                 EditAction::make()
                     ->label(__('Edit Assignment'))
-                    ->url(fn(Assignment $record) => \App\Filament\Resources\AssignmentResource::getUrl('edit', [
+                    ->url(fn(Assignment $record) => $resourceClass::getUrl('edit', [
                         'record' => $record->id ?: "asset_" . $record->asset_id
                     ])),
+                TableAction::make('move_factory')
+                    ->label(__('Move to Factory'))
+                    ->icon('heroicon-o-building-office-2')
+                    ->color('primary')
+                    ->form([
+                        Select::make('factory_id')
+                            ->label(__('Destination Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->default(fn (Assignment $record) => $record->asset?->factory_id)
+                            ->searchable()
+                            ->preload()
+                            ->required(),
+                    ])
+                    ->action(function (Assignment $record, array $data, \Livewire\Component $livewire): void {
+                        if ($asset = \App\Models\Asset::find($record->asset_id)) {
+                            $asset->update(['factory_id' => (int) $data['factory_id']]);
+                            \App\Observers\AssetObserver::flushCaches();
+                            $livewire->dispatch('factory-updated');
+                            $factoryName = \App\Models\DeviceLocation::find((int) $data['factory_id'])?->name ?? '';
+                            Notification::make()
+                                ->title(__('Moved to :factory', ['factory' => $factoryName]))
+                                ->success()
+                                ->send();
+                        }
+                    }),
                 TableAction::make('print_qr_label')
                     ->label(__('Print QR Label'))
                     ->icon('heroicon-o-qr-code')
@@ -1322,8 +1701,8 @@ class AssignmentTable
                             ->send();
                     }),
                 \App\Filament\Resources\AssignmentResource\Actions\InboundAction::make(),
-                \App\Filament\Resources\AssignmentResource\Actions\OutboundAction::make(),
-                TransferAction::make(),
+                \App\Filament\Resources\AssignmentResource\Actions\OutboundAction::make($category),
+                TransferAction::make($category),
                 // OptionToBuyAction::make(),
                 ApproveSaleAction::makeForAssignment(),
             ])

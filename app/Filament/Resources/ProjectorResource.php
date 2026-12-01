@@ -44,7 +44,7 @@ class ProjectorResource extends Resource
      */
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('category', 'projector');
+        return parent::getEloquentQuery()->with('location')->where('category', 'projector');
     }
 
     public static function form(Form $form): Form
@@ -82,6 +82,7 @@ class ProjectorResource extends Resource
 
                 Forms\Components\Section::make(__('Location & Notes'))
                     ->schema([
+                        \App\Filament\Support\InfrastructureFactoryHelper::getLocationFormField(),
                         Forms\Components\Select::make('area')
                             ->label(__('Location'))
                             ->options(function () {
@@ -125,6 +126,7 @@ class ProjectorResource extends Resource
                 Tables\Columns\TextColumn::make('index')
                     ->label(__('No.1'))
                     ->rowIndex(),
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationColumn(),
                 Tables\Columns\TextColumn::make('asset_code')
                     ->label(__('Asset Code'))
                     ->searchable()
@@ -175,6 +177,7 @@ class ProjectorResource extends Resource
                     ->sortable(),
             ])
             ->filters([
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationFilter(),
                 Tables\Filters\SelectFilter::make('area')
                     ->label(__('Location'))
                     ->options(function () {
@@ -206,6 +209,7 @@ class ProjectorResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    \App\Filament\Support\InfrastructureFactoryHelper::getMoveToFactoryBulkAction(),
                     Tables\Actions\BulkAction::make('export_excel')
                         ->label(__('Export Selected Excel'))
                         ->icon('heroicon-o-arrow-down-tray')

@@ -29,6 +29,8 @@ class PrinterImport implements ToModel, WithHeadingRow, WithValidation, SkipsEmp
         $status     = $row['status'] ?? $row['Status'] ?? 'active';
         $name       = $row['name'] ?? $row['Name'] ?? null;
         $location   = $row['location'] ?? $row['Location'] ?? $row['area'] ?? $row['Area'] ?? null;
+        $factory    = $row['factory'] ?? $row['Factory'] ?? null;
+        $locationId = \App\Filament\Support\InfrastructureFactoryHelper::resolveLocationIdByName($factory);
         $owner      = $row['owner'] ?? $row['Owner'] ?? $row['condition'] ?? $row['Condition'] ?? 'company';
         $notes      = $row['notes'] ?? $row['Notes'] ?? null;
 
@@ -69,15 +71,16 @@ class PrinterImport implements ToModel, WithHeadingRow, WithValidation, SkipsEmp
         }
 
         $dataToSave = [
-            'category'   => 'printer',
-            'name'       => $name,
-            'asset_code' => $assetCode,
-            'connection' => $connection,
-            'ip_address' => $ipAddress,
-            'status'     => $normalizedStatus,
-            'area'       => $location,
-            'owner'      => $normalizedOwner,
-            'notes'      => $notes,
+            'category'    => 'printer',
+            'location_id' => $locationId,
+            'name'        => $name,
+            'asset_code'  => $assetCode,
+            'connection'  => $connection,
+            'ip_address'  => $ipAddress,
+            'status'      => $normalizedStatus,
+            'area'        => $location,
+            'owner'       => $normalizedOwner,
+            'notes'       => $notes,
         ];
 
         // 1. Match by Asset Code (if available)

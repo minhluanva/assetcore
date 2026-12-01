@@ -28,6 +28,13 @@ class InboundAction
             ->modalDescription(__('This action will recall the asset to the IT warehouse, set it to Inactive, and unassign it from the current employee. An Inbound Handover protocol will be created.'))
             ->visible(fn (Assignment $record) => AssignmentActionVisibility::canInbound($record))
             ->form([
+                Select::make('factory_id')
+                    ->label(__('Return to Factory / Warehouse'))
+                    ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                    ->default(fn (Assignment $record) => $record->asset?->factory_id)
+                    ->searchable()
+                    ->preload()
+                    ->nullable(),
                 Textarea::make('reason')
                     ->label(__('Reason / Condition Notes'))
                     ->placeholder(__('e.g., Broken, Employee resigned, etc.'))
@@ -45,10 +52,19 @@ class InboundAction
 
         try {
             $fromUser = $record->user;
-            $fromUserName = $fromUser ? $fromUser->name : __('Unknown');
+            $fromUserName = $fromUser ? $fromUser->name : ($record->display_holder ?? __('Unknown'));
             $reason = $data['reason'] ?? __('No reason provided');
 
             $inactiveStatus = AssignmentStatus::findByEnglishName('Inactive');
+
+            // Optionally update Factory where recalled asset is kept in stock
+            if ($asset = $record->asset) {
+                $updates = ['department' => null, 'area' => null];
+                if (array_key_exists('factory_id', $data) && $data['factory_id'] !== null) {
+                    $updates['factory_id'] = $data['factory_id'];
+                }
+                $asset->update($updates);
+            }
 
             // 1. End the current assignment
             $record->update([
@@ -68,10 +84,12 @@ class InboundAction
                 $fromUser ? $fromUser->id : null // transferor_id = Employee
             );
 
-            // 3. Create a NEW empty assignment for the Warehouse so it shows as "Không gán cho ai"
+            // 3. Create a NEW empty assignment for the Warehouse so it shows as unassigned
             $newAssignment = Assignment::create([
                 'asset_id' => $record->asset_id,
                 'employee_id' => null, // Unassigned
+                'assigned_department' => null,
+                'assigned_location' => null,
                 'assignment_status' => $inactiveStatus->id,
                 'start_date' => now()->format('Y-m-d'),
                 'remarks' => __('Returned to IT Warehouse'),

@@ -65,6 +65,11 @@ class WarehouseOutbound extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
+    public function assets(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Asset::class, 'warehouse_outbound_id');
+    }
+
     // Tính tổng tiền xuất
     public function getTotalPrice()
     {

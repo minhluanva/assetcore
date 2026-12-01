@@ -25,7 +25,7 @@ class EditAsset extends EditRecord
                 ->label(__('Upgrade Asset'))
                 ->icon('heroicon-o-arrow-up-circle')
                 ->color('primary')
-                ->visible(fn() => $this->record->asset_type === 'hardware')
+                ->visible(fn() => $this->record->asset_type === 'hardware' && ($this->record->hardware?->isComputer() ?? true))
                 ->form(function () {
                     $hardware = $this->record->hardware;
 
@@ -248,10 +248,12 @@ class EditAsset extends EditRecord
     protected function mutateCommonData(array $data): array
     {
         $purchase = $this->record->purchases()->first();
+        $openAssignment = $this->record->assignments()->whereNull('end_date')->latest('id')->first();
 
         return array_merge($data, [
             'asset_type' => $this->record->asset_type ?? null,
             'asset_status' => $this->record->asset_status ?? null,
+            'factory_id' => $this->record->factory_id ?? null,
             'brand' => $this->record->model?->brand?->name ?? null,
             'brand_display' => $this->record->model?->brand?->name ?? null,
             'model' => $this->record->model?->id ?? null,
@@ -265,7 +267,9 @@ class EditAsset extends EditRecord
             'purchase_order_date' => $this->record->lifecycle?->acquisition_date ?? null,
             'purchase_order_amount' => $purchase?->purchase_order_amount,
             'requestor' => $purchase?->requestor,
-            'manv' => $this->record->assignments()->whereNull('end_date')->first()?->employee_id,
+            'manv' => $openAssignment?->employee_id,
+            'assigned_department' => $openAssignment?->assigned_department ?? $this->record->department,
+            'assigned_location' => $openAssignment?->assigned_location ?? $this->record->area,
         ]);
     }
 
@@ -374,6 +378,9 @@ class EditAsset extends EditRecord
                 'asset_status' => $isManualOverride ? $requestedStatus->id : $record->asset_status,
                 'model_id' => $modelId ?? $record->model_id,
                 'cost_code' => $data['cost_code'] ?? $record->cost_code,
+                'factory_id' => array_key_exists('factory_id', $data) ? $data['factory_id'] : $record->factory_id,
+                'department' => array_key_exists('assigned_department', $data) ? $data['assigned_department'] : $record->department,
+                'area' => array_key_exists('assigned_location', $data) ? $data['assigned_location'] : $record->area,
                 'Asset_Code' => array_key_exists('Asset_Code', $data) ? $data['Asset_Code'] : $record->Asset_Code,
                 'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : $record->remarks,
             ]);
@@ -391,32 +398,43 @@ class EditAsset extends EditRecord
                     break;
             }
 
-            // Update lifecycle data
-            $record->lifecycle()->updateOrCreate(
-                ['asset_id' => $record->id],
-                [
-                    'acquisition_date' => $data['acquisition_date'],
-                    'retirement_date' => $data['retirement_date'] ?? null,
-                ]
-            );
+            // Update lifecycle data only when acquisition_date is provided (lifecycles.acquisition_date is NOT NULL)
+            if (!empty($data['acquisition_date'])) {
+                $record->lifecycle()->updateOrCreate(
+                    ['asset_id' => $record->id],
+                    [
+                        'acquisition_date' => $data['acquisition_date'],
+                        'retirement_date' => $data['retirement_date'] ?? null,
+                    ]
+                );
+            }
 
-            // Update purchase data
-            $record->purchases()->updateOrCreate(
-                ['asset_id' => $record->id],
-                [
-                    // 'purchase_order_no' => $data['purchase_order_no'],
-                    // 'sales_invoice_no' => $data['sales_invoice_no'],
-                    'purchase_order_date' => $data['acquisition_date'],
-                    // 'purchase_order_amount' => $data['purchase_order_amount'],
-                    'vendor_id' => $data['vendor_id'],
-                    'requestor' => $data['requestor'] ?? null,
-                ]
-            );
+            // Update purchase data only when vendor is provided (purchases.vendor_id is NOT NULL)
+            if (!empty($data['vendor_id'])) {
+                $record->purchases()->updateOrCreate(
+                    ['asset_id' => $record->id],
+                    [
+                        // 'purchase_order_no' => $data['purchase_order_no'],
+                        // 'sales_invoice_no' => $data['sales_invoice_no'],
+                        'purchase_order_date' => $data['acquisition_date'] ?? now(),
+                        // 'purchase_order_amount' => $data['purchase_order_amount'],
+                        'vendor_id' => $data['vendor_id'],
+                        'requestor' => $data['requestor'] ?? null,
+                    ]
+                );
+            }
 
-            // Create or update assignment if user is selected
-            if (!empty($data['manv'])) {
-                // Mặc định là Active (1) cho lần gán máy, không đồng bộ theo Asset Status nữa
+            // Create or update assignment if user, department, or location is provided
+            $hasHolder = !empty($data['manv']) || !empty($data['assigned_department']) || !empty($data['assigned_location']);
+            if ($hasHolder) {
                 $assignmentStatusId = 1;
+                $manv = $data['manv'] ?? null;
+                $assignedDept = $data['assigned_department'] ?? null;
+                $assignedLoc = $data['assigned_location'] ?? null;
+
+                if (empty($assignedDept) && !empty($manv)) {
+                    $assignedDept = \App\Models\User::where('manv', $manv)->value('department');
+                }
 
                 // Lấy lần gán hiện tại
                 $currentAssignment = \App\Models\Assignment::where('asset_id', $record->id)
@@ -424,7 +442,7 @@ class EditAsset extends EditRecord
                     ->orderBy('id', 'desc')
                     ->first();
 
-                if ($currentAssignment && $currentAssignment->employee_id !== $data['manv']) {
+                if ($currentAssignment && $currentAssignment->employee_id !== $manv && ($manv !== null || $currentAssignment->employee_id !== null)) {
                     // Đổi người dùng -> Đóng assignment cũ, tạo mới
                     $currentAssignment->update([
                         'end_date' => now(),
@@ -433,15 +451,19 @@ class EditAsset extends EditRecord
 
                     \App\Models\Assignment::create([
                         'asset_id' => $record->id,
-                        'employee_id' => $data['manv'],
+                        'employee_id' => $manv,
+                        'assigned_department' => $assignedDept,
+                        'assigned_location' => $assignedLoc,
                         'assignment_status' => $assignmentStatusId,
                         'start_date' => $data['acquisition_date'] ?? now(),
                         'end_date' => null,
                         'remarks' => __('Transferred via Edit Form'),
                     ]);
-                } elseif ($currentAssignment && $currentAssignment->employee_id === $data['manv']) {
-                    // Vẫn là người cũ -> Cập nhật thông tin
+                } elseif ($currentAssignment) {
+                    // Vẫn là người cũ / khu vực cũ -> Cập nhật thông tin
                     $currentAssignment->update([
+                        'assigned_department' => $assignedDept,
+                        'assigned_location' => $assignedLoc,
                         'assignment_status' => $assignmentStatusId,
                         'start_date' => $data['acquisition_date'] ?? $currentAssignment->start_date,
                     ]);
@@ -449,14 +471,16 @@ class EditAsset extends EditRecord
                     // Chưa gán cho ai -> Tạo mới
                     \App\Models\Assignment::create([
                         'asset_id' => $record->id,
-                        'employee_id' => $data['manv'],
+                        'employee_id' => $manv,
+                        'assigned_department' => $assignedDept,
+                        'assigned_location' => $assignedLoc,
                         'assignment_status' => $assignmentStatusId,
                         'start_date' => $data['acquisition_date'] ?? now(),
                         'end_date' => null,
                     ]);
                 }
             } else {
-                // Nếu manv TRỐNG -> Kết thúc lần gán hiện tại của tài sản này
+                // Nếu manv & dept & location đều TRỐNG -> Kết thúc lần gán hiện tại của tài sản này
                 \App\Models\Assignment::where('asset_id', $record->id)
                     ->whereNull('end_date')
                     ->update(['end_date' => now(), 'assignment_status' => 2]); // 2 là Inactive/Returned
@@ -609,11 +633,16 @@ class EditAsset extends EditRecord
         return $model->id;
     }
 
+    public ?string $hardwareCategory = null;
+
     public function form(Form $form): Form
     {
         switch ($this->record->asset_type) {
             case 'hardware':
-                return (new CreateHardwareAsset())->form($form);
+                $hardwarePage = new CreateHardwareAsset();
+                $hardwarePage->hardwareCategory = $this->hardwareCategory
+                    ?? $this->record->hardware?->hardwareType?->category;
+                return $hardwarePage->form($form);
             case 'software':
                 return (new CreateSoftwareAsset())->form($form);
             default:

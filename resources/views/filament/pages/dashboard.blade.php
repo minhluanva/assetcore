@@ -20,10 +20,46 @@
          Assets overview
     ══════════════════════════════ --}}
     <div class="bg-white dark:bg-gray-900 rounded-xl shadow p-6 space-y-4">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between flex-wrap gap-2">
             <h2 class="text-lg font-semibold">{{ __('Assets overview') }}</h2>
-            <span class="text-sm text-gray-500">{{ __('Manage Assets (fixed assets)') }}</span>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                @php
+                    $byCat = $assetStats['by_category'] ?? [];
+                    $catFilters = ($filters['factory_id'] ?? 'all') !== 'all'
+                        ? ['tableFilters' => ['factory_id' => ['value' => $filters['factory_id']]]]
+                        : [];
+                @endphp
+                <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', $catFilters, panel: 'admin') }}"
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 font-semibold">
+                    {{ __('Computers') }}: {{ $byCat['computer'] ?? 0 }}
+                </a>
+                <a href="{{ \App\Filament\Resources\MonitorResource::getUrl('index', $catFilters, panel: 'admin') }}"
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold">
+                    {{ __('Monitors') }}: {{ $byCat['monitor'] ?? 0 }}
+                </a>
+                <a href="{{ \App\Filament\Resources\ToolResource::getUrl('index', $catFilters, panel: 'admin') }}"
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold">
+                    {{ __('Tools & Equipment') }}: {{ $byCat['tool'] ?? 0 }}
+                </a>
+            </div>
         </div>
+        @if(!empty($assetStats['by_factory']))
+            <div class="flex flex-wrap items-center gap-2 text-xs pt-1">
+                <span class="text-gray-500 font-medium">{{ __('By Factory') }}:</span>
+                @foreach($assetStats['by_factory'] as $f)
+                    <a href="{{ \App\Filament\Resources\AssetResource::getUrl('index', ['tableFilters' => ['factory_id' => ['value' => $f['id']]]], panel: 'admin') }}"
+                       class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 hover:border-primary-400 transition">
+                        <span class="font-medium text-gray-700 dark:text-gray-200">{{ $f['name'] }}</span>
+                        <span class="font-bold text-primary-600 dark:text-primary-400">{{ $f['qty'] }}</span>
+                    </a>
+                @endforeach
+                @if(($assetStats['unassigned_factory_qty'] ?? 0) > 0)
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 text-gray-500">
+                        {{ __('Unassigned Factory') }}: <strong>{{ $assetStats['unassigned_factory_qty'] }}</strong>
+                    </span>
+                @endif
+            </div>
+        @endif
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
 
             {{-- ── Card 1: Total + Donut pie theo hardware type ── --}}
@@ -223,7 +259,12 @@
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {{-- Total BitLocker --}}
-                @php $totalFillW = $blTotal > 0 ? (int) round(($blEnabled / $blTotal) * 1000) : 0; @endphp
+                @php
+                    $blGrandTotal = $bl['grand_total'] ?? $blTotal;
+                    $blPending = $bl['pending_total'] ?? $blNotEnabled;
+                    $blCannot = $bl['cannot_install_total'] ?? 0;
+                    $totalFillW = $blGrandTotal > 0 ? (int) round(($blEnabled / $blGrandTotal) * 1000) : 0;
+                @endphp
                 <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['bitlocker_status' => ['value' => 'enabled']]]) }}"
                    class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-emerald-400 transition">
                     <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
@@ -231,19 +272,24 @@
                         <span class="font-semibold text-emerald-600 dark:text-emerald-400">{{ $blPct }}%</span>
                     </div>
                     <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
-                        {{ $blEnabled }} <span class="text-sm font-normal text-gray-400">/ {{ $blTotal }}</span>
+                        {{ $blEnabled }} <span class="text-sm font-normal text-gray-400">/ {{ $blGrandTotal }}</span>
                     </p>
                     <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
                         <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
                         <rect x="0" y="0" width="{{ $totalFillW }}" height="8" fill="#10b981"/>
                     </svg>
                     <p class="text-[11px] text-gray-500 mt-1.5">
-                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blNotEnabled }}</span>
+                        {{ __('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total', ['pending' => $blPending, 'enabled' => $blEnabled, 'cannot' => $blCannot, 'total' => $blGrandTotal]) }}
                     </p>
                 </a>
 
                 {{-- Laptop BitLocker --}}
-                @php $laptopFillW = $blLaptop['total'] > 0 ? (int) round(($blLaptop['enabled'] / $blLaptop['total']) * 1000) : 0; @endphp
+                @php
+                    $laptopGrand = $blLaptop['grand_total'] ?? $blLaptop['total'];
+                    $laptopPending = $blLaptop['pending'] ?? $blLaptop['not_enabled'];
+                    $laptopCannot = $blLaptop['cannot_install'] ?? 0;
+                    $laptopFillW = $laptopGrand > 0 ? (int) round(($blLaptop['enabled'] / $laptopGrand) * 1000) : 0;
+                @endphp
                 <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['hardware_type' => ['value' => (string) $laptopTypeId], 'bitlocker_status' => ['value' => 'enabled']]]) }}"
                    class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-blue-400 transition">
                     <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
@@ -251,19 +297,24 @@
                         <span class="font-semibold text-blue-600 dark:text-blue-400">{{ $blLaptop['pct'] }}%</span>
                     </div>
                     <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
-                        {{ $blLaptop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $blLaptop['total'] }}</span>
+                        {{ $blLaptop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $laptopGrand }}</span>
                     </p>
                     <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
                         <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
                         <rect x="0" y="0" width="{{ $laptopFillW }}" height="8" fill="#3b82f6"/>
                     </svg>
                     <p class="text-[11px] text-gray-500 mt-1.5">
-                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blLaptop['not_enabled'] }}</span>
+                        {{ __('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total', ['pending' => $laptopPending, 'enabled' => $blLaptop['enabled'], 'cannot' => $laptopCannot, 'total' => $laptopGrand]) }}
                     </p>
                 </a>
 
                 {{-- Desktop BitLocker --}}
-                @php $desktopFillW = $blDesktop['total'] > 0 ? (int) round(($blDesktop['enabled'] / $blDesktop['total']) * 1000) : 0; @endphp
+                @php
+                    $desktopGrand = $blDesktop['grand_total'] ?? $blDesktop['total'];
+                    $desktopPending = $blDesktop['pending'] ?? $blDesktop['not_enabled'];
+                    $desktopCannot = $blDesktop['cannot_install'] ?? 0;
+                    $desktopFillW = $desktopGrand > 0 ? (int) round(($blDesktop['enabled'] / $desktopGrand) * 1000) : 0;
+                @endphp
                 <a href="{{ \App\Filament\Resources\AssignmentResource::getUrl('index', ['tableFilters' => ['hardware_type' => ['value' => (string) $desktopTypeId], 'bitlocker_status' => ['value' => 'enabled']]]) }}"
                    class="block rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 hover:ring-1 hover:ring-indigo-400 transition">
                     <div class="flex items-center justify-between text-xs text-gray-500 mb-1">
@@ -271,14 +322,14 @@
                         <span class="font-semibold text-indigo-600 dark:text-indigo-400">{{ $blDesktop['pct'] }}%</span>
                     </div>
                     <p class="text-xl font-bold text-gray-900 dark:text-white mb-2">
-                        {{ $blDesktop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $blDesktop['total'] }}</span>
+                        {{ $blDesktop['enabled'] }} <span class="text-sm font-normal text-gray-400">/ {{ $desktopGrand }}</span>
                     </p>
                     <svg viewBox="0 0 1000 8" class="bar-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
                         <rect x="0" y="0" width="1000" height="8" fill="#e5e7eb"/>
                         <rect x="0" y="0" width="{{ $desktopFillW }}" height="8" fill="#6366f1"/>
                     </svg>
                     <p class="text-[11px] text-gray-500 mt-1.5">
-                        {{ __('Not enabled') }}: <span class="font-medium text-amber-600 dark:text-amber-400">{{ $blDesktop['not_enabled'] }}</span>
+                        {{ __('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total', ['pending' => $desktopPending, 'enabled' => $blDesktop['enabled'], 'cannot' => $desktopCannot, 'total' => $desktopGrand]) }}
                     </p>
                 </a>
             </div>

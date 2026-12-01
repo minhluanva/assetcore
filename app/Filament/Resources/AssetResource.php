@@ -120,6 +120,12 @@ class AssetResource extends Resource
                     ->searchable()
                     ->toggleable(isToggledHiddenByDefault: true)
                     ->placeholder(__('N/A')),
+                TextColumn::make('factory.name')
+                    ->label(__('Factory'))
+                    ->badge()
+                    ->placeholder(__('Unassigned'))
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: false),
                 Tables\Columns\SelectColumn::make('asset_status')
                     ->label(__('Asset Status'))
                     ->options(fn() => static::getAssetStatusOptions())
@@ -230,6 +236,12 @@ class AssetResource extends Resource
                     ->placeholder(__('N/A')),
             ])
             ->filters([
+                SelectFilter::make('factory_id')
+                    ->label(__('Factory / Location'))
+                    ->indicator(__('Factory'))
+                    ->searchable()
+                    ->preload()
+                    ->options(fn () => \App\Models\DeviceLocation::getSelectOptions()),
                 SelectFilter::make('asset_status')
                     ->label(__('Filter by Asset Status'))
                     ->searchable()
@@ -270,6 +282,36 @@ class AssetResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('move_to_factory')
+                        ->label(__('Move to Factory'))
+                        ->icon('heroicon-o-building-office-2')
+                        ->color('primary')
+                        ->deselectRecordsAfterCompletion()
+                        ->form([
+                            Forms\Components\Select::make('factory_id')
+                                ->label(__('Destination Factory / Location'))
+                                ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                                ->searchable()
+                                ->preload()
+                                ->required(),
+                        ])
+                        ->action(function (\Illuminate\Support\Collection $records, array $data): void {
+                            $ids = $records->pluck('id')->filter()->values()->all();
+                            if (empty($ids)) {
+                                return;
+                            }
+                            $factoryId = (int) $data['factory_id'];
+                            $factoryName = \App\Models\DeviceLocation::find($factoryId)?->name ?? '';
+                            Asset::whereIn('id', $ids)->update([
+                                'factory_id' => $factoryId,
+                                'updated_at' => now(),
+                            ]);
+                            \App\Observers\AssetObserver::flushCaches();
+                            Notification::make()
+                                ->title(__('Moved to :factory', ['factory' => $factoryName]))
+                                ->success()
+                                ->send();
+                        }),
                     Tables\Actions\BulkAction::make('create_maintenance_plan')
                         ->label(__('Schedule Maintenance Plan'))
                         ->icon('heroicon-o-wrench-screwdriver')
@@ -355,7 +397,7 @@ class AssetResource extends Resource
 
             ->defaultSort('assets.id', 'desc')
             ->modifyQueryUsing(function (Builder $query) {
-                $query->with(['assetStatus.color', 'currentAssignment.user', 'model.brand', 'lifecycle'])
+                $query->with(['factory', 'assetStatus.color', 'currentAssignment.user', 'model.brand', 'lifecycle'])
                     ->leftJoin('hardware', 'assets.id', '=', 'hardware.asset_id')
                     ->leftJoin('software', 'assets.id', '=', 'software.asset_id')
                     ->leftJoin('peripherals', 'assets.id', '=', 'peripherals.asset_id')

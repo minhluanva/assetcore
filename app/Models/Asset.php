@@ -10,7 +10,18 @@ class Asset extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['asset_type', 'asset_status', 'model_id', 'cost_code', 'Asset_Code', 'remarks'];
+    protected $fillable = [
+        'asset_type',
+        'asset_status',
+        'model_id',
+        'cost_code',
+        'Asset_Code',
+        'remarks',
+        'factory_id',
+        'warehouse_outbound_id',
+        'department',
+        'area',
+    ];
     
     protected static function booted()
     {
@@ -51,6 +62,36 @@ class Asset extends Model
     public function costCode()
     {
         return $this->belongsTo(CostCode::class, 'cost_code', 'id');
+    }
+
+    public function factory()
+    {
+        return $this->belongsTo(DeviceLocation::class, 'factory_id');
+    }
+
+    public function warehouseOutbound()
+    {
+        return $this->belongsTo(WarehouseOutbound::class, 'warehouse_outbound_id');
+    }
+
+    public function scopeForFactory(Builder $query, ?int $factoryId): Builder
+    {
+        if ($factoryId === null) {
+            return $query;
+        }
+
+        return $query->where('assets.factory_id', $factoryId);
+    }
+
+    public function scopeForCategory(Builder $query, string|array $category): Builder
+    {
+        $categories = (array) $category;
+        $typeIds = [];
+        foreach ($categories as $cat) {
+            $typeIds = array_merge($typeIds, HardwareType::getTypeIdsByCategory($cat));
+        }
+
+        return $query->whereHas('hardware', fn (Builder $q) => $q->whereIn('hardware_type', array_values(array_unique($typeIds)) ?: [-1]));
     }
 
     public function installedSoftware()

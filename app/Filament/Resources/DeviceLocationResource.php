@@ -46,13 +46,8 @@ class DeviceLocationResource extends Resource
                             ->maxLength(255),
                         Forms\Components\Select::make('type')
                             ->label(__('Type'))
-                            ->options([
-                                'company' => __('Company'),
-                                'branch' => __('Branch'),
-                                'data_center' => __('Data Center'),
-                                'room' => __('Server Room'),
-                            ])
-                            ->default('room')
+                            ->options(fn () => DeviceLocation::typeOptions())
+                            ->default(DeviceLocation::TYPE_FACTORY)
                             ->required(),
                         Forms\Components\Toggle::make('is_active')
                             ->label(__('Active'))
@@ -77,12 +72,12 @@ class DeviceLocationResource extends Resource
                 Tables\Columns\TextColumn::make('type')
                     ->label(__('Type'))
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => match ($state) {
-                        'company' => __('Company'),
-                        'branch' => __('Branch'),
-                        'data_center' => __('Data Center'),
-                        'room' => __('Server Room'),
-                        default => $state,
+                    ->formatStateUsing(fn (string $state): string => DeviceLocation::typeOptions()[$state] ?? $state)
+                    ->color(fn (string $state): string => match ($state) {
+                        DeviceLocation::TYPE_FACTORY => 'warning',
+                        DeviceLocation::TYPE_BRANCH => 'info',
+                        DeviceLocation::TYPE_DATA_CENTER => 'success',
+                        default => 'gray',
                     })
                     ->sortable(),
                 Tables\Columns\IconColumn::make('is_active')
@@ -97,12 +92,7 @@ class DeviceLocationResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('type')
                     ->label(__('Type'))
-                    ->options([
-                        'company' => __('Company'),
-                        'branch' => __('Branch'),
-                        'data_center' => __('Data Center'),
-                        'room' => __('Server Room'),
-                    ]),
+                    ->options(fn () => DeviceLocation::typeOptions()),
                 Tables\Filters\TernaryFilter::make('is_active')
                     ->label(__('Active Status')),
             ])

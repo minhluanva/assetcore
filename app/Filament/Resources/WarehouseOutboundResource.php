@@ -100,12 +100,20 @@ class WarehouseOutboundResource extends Resource
                     ->required()
                     ->searchable()
                     ->live()
-                    ->afterStateUpdated(function ($state, Forms\Set $set) {
+                    ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
                         $set('material_id', null);
                         if ($state) {
                             $stock = \App\Models\WarehouseInbound::getTotalStockByPeripheralType($state);
                             $set('available_stock', $stock);
                         }
+                        \App\Filament\Support\StockAssetFormHelper::prefillFromSelection(
+                            $state,
+                            null,
+                            $get('user_id'),
+                            $get('quantity'),
+                            $get,
+                            $set
+                        );
                     }),
 
                 Forms\Components\Select::make('material_id')
@@ -131,6 +139,15 @@ class WarehouseOutboundResource extends Resource
                             $stock = \App\Models\WarehouseInbound::getAvailableStockByMaterial($peripheralTypeId, $state);
                             $set('available_stock', $stock);
                         }
+                        \App\Filament\Support\StockAssetFormHelper::prefillFromSelection(
+                            $peripheralTypeId,
+                            $state,
+                            $get('user_id'),
+                            $get('quantity'),
+                            $get,
+                            $set,
+                            autoToggle: false
+                        );
                     }),
                 Forms\Components\TextInput::make('warehouse_outbound')
                     ->label(__('Outbound Slip No.'))
@@ -147,7 +164,12 @@ class WarehouseOutboundResource extends Resource
                     ->numeric()
                     ->required()
                     ->minValue(1)
-                    ->live()
+                    ->live(debounce: 350)
+                    ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                        if ($get('register_as_asset')) {
+                            \App\Filament\Support\StockAssetFormHelper::syncUnitsState(max(1, (int) $state), $get, $set);
+                        }
+                    })
                     ->maxValue(function (Forms\Get $get) {
                         $peripheralTypeId = $get('peripheral_type_id');
                         $materialId = $get('material_id');
@@ -170,6 +192,21 @@ class WarehouseOutboundResource extends Resource
                     ->label(__('User'))
                     ->placeholder(__('Search by ID, name, or department'))
                     ->searchable()
+                    ->live()
+                    ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                        if ($state) {
+                            $user = \App\Models\User::find($state);
+                            if ($user) {
+                                $set('department', $user->department ?? __('N/A'));
+                                if ($user->department) {
+                                    $set('assigned_department', $user->department);
+                                }
+                                if ($user->factory_id) {
+                                    $set('asset_factory_id', $user->factory_id);
+                                }
+                            }
+                        }
+                    })
                     ->getSearchResultsUsing(function (string $search) {
                         return \App\Models\User::searchByTerm($search)
                             ->get()
@@ -224,6 +261,8 @@ class WarehouseOutboundResource extends Resource
                 Forms\Components\Textarea::make('notes')
                     ->label(__('Notes'))
                     ->nullable(),
+
+                ...\App\Filament\Support\StockAssetFormHelper::buildRegistrationSchema(isModalContext: false),
             ]);
     }
 
@@ -233,11 +272,18 @@ class WarehouseOutboundResource extends Resource
             ->modifyQueryUsing(function ($query) {
                 // Group theo peripheral_type_id, material_id, user_id, outbound_month (LEFT JOIN để gồm cả outbound không gắn lô - bình quân).
                 // Bọc trong subquery alias 'warehouse_outbound' để Filament khi thêm WHERE warehouse_outbound.id IN (...) vẫn đúng.
+                $assetCountsSub = \App\Models\Asset::query()
+                    ->selectRaw('warehouse_outbound_id, COUNT(*) as asset_cnt')
+                    ->whereNotNull('warehouse_outbound_id')
+                    ->groupBy('warehouse_outbound_id');
+
                 $subQuery = WarehouseOutbound::query()
                     ->selectRaw("
                         MIN(wo.id) as id,
                         wo.peripheral_type_id,
                         pt.peripherals_type as peripheral_type_name,
+                        pt.asset_category as target_asset_category,
+                        pt.default_hardware_type_id,
                         COALESCE(wo.material_id, wi.material_id) as material_id,
                         m.material_code,
                         m.material_name,
@@ -249,9 +295,11 @@ class WarehouseOutboundResource extends Resource
                         MIN(wo.outbound_date) as first_outbound_date,
                         MAX(wo.outbound_date) as last_outbound_date,
                         SUM(wo.quantity) as total_quantity,
+                        COALESCE(SUM(ac.asset_cnt), 0) as created_assets_count,
                         SUM(wo.quantity * wo.unit_price) as total_value,
                         AVG(wo.unit_price) as avg_unit_price,
                         COUNT(*) as lot_count,
+                        GROUP_CONCAT(DISTINCT wo.id ORDER BY wo.id SEPARATOR ',') as outbound_ids,
                         GROUP_CONCAT(DISTINCT wo.inbound_id ORDER BY wo.outbound_date SEPARATOR ',') as inbound_ids
                     ")
                     ->from('warehouse_outbound as wo')
@@ -260,9 +308,12 @@ class WarehouseOutboundResource extends Resource
                     ->leftJoin('peripherals_types as pt', 'wo.peripheral_type_id', '=', 'pt.id')
                     ->leftJoin('users as u', 'wo.user_id', '=', 'u.id')
                     ->leftJoin('materials as m', 'm.id', '=', \DB::raw('COALESCE(wo.material_id, wi.material_id)'))
+                    ->leftJoinSub($assetCountsSub, 'ac', 'ac.warehouse_outbound_id', '=', 'wo.id')
                     ->groupBy(
                         'wo.peripheral_type_id',
                         'pt.peripherals_type',
+                        'pt.asset_category',
+                        'pt.default_hardware_type_id',
                         \DB::raw('COALESCE(wo.material_id, wi.material_id)'),
                         'm.material_code',
                         'm.material_name',
@@ -326,6 +377,42 @@ class WarehouseOutboundResource extends Resource
                         return $query->orderBy('total_quantity', $direction);
                     })
                     ->summarize(Sum::make()),
+
+                TextColumn::make('asset_sync_status')
+                    ->label(__('Assets'))
+                    ->badge()
+                    ->getStateUsing(function ($record): ?string {
+                        if (empty($record->target_asset_category)) {
+                            return null;
+                        }
+                        $total = (int) ($record->total_quantity ?? 0);
+                        $created = (int) ($record->created_assets_count ?? 0);
+                        if ($created >= $total && $total > 0) {
+                            return __('Synced :created/:total', ['created' => $created, 'total' => $total]);
+                        }
+                        return __('Pending :created/:total', ['created' => $created, 'total' => $total]);
+                    })
+                    ->color(function ($record): string {
+                        if (empty($record->target_asset_category)) {
+                            return 'gray';
+                        }
+                        $total = (int) ($record->total_quantity ?? 0);
+                        $created = (int) ($record->created_assets_count ?? 0);
+                        if ($created >= $total && $total > 0) {
+                            return 'success';
+                        }
+                        return $created > 0 ? 'info' : 'warning';
+                    })
+                    ->placeholder(__('Consumable'))
+                    ->url(function ($record): ?string {
+                        if (empty($record->target_asset_category)) {
+                            return null;
+                        }
+                        $created = (int) ($record->created_assets_count ?? 0);
+                        return $created > 0
+                            ? \App\Filament\Support\StockAssetFormHelper::targetResourceUrl($record->target_asset_category)
+                            : null;
+                    }),
 
                 TextColumn::make('avg_unit_price')
                     ->label(__('Avg Unit Price'))
@@ -479,6 +566,9 @@ class WarehouseOutboundResource extends Resource
 
 
             ->actions([
+                \App\Filament\Support\StockAssetFormHelper::makeConvertAction('convert_to_assets', true)
+                    ->button()
+                    ->size('xs'),
                 ActionGroup::make([
                     Actions\Action::make('view_details')
                         ->label(__('View Details'))

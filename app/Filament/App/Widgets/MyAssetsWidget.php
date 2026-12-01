@@ -21,7 +21,7 @@ class MyAssetsWidget extends BaseWidget
             ->query(
                 Assignment::query()
                     ->currentlyInUse(Auth::user()->manv)
-                    ->with(['asset.model.brand', 'asset.hardware', 'status'])
+                    ->with(['asset.factory', 'asset.model.brand', 'asset.hardware.hardwareType', 'status'])
             )
             ->heading(__('Assets in Use'))
             ->description(__('List of devices assigned to you'))
@@ -30,6 +30,15 @@ class MyAssetsWidget extends BaseWidget
                     ->label(__('Asset Code'))
                     ->weight('bold')
                     ->copyable(),
+                TextColumn::make('asset.factory.name')
+                    ->label(__('Factory'))
+                    ->badge()
+                    ->placeholder(__('N/A')),
+                TextColumn::make('asset.hardware.hardwareType.hardware_type')
+                    ->label(__('Type'))
+                    ->badge()
+                    ->color('primary')
+                    ->placeholder(__('N/A')),
                 TextColumn::make('asset.asset')
                     ->label(__('Device Name')),
                 TextColumn::make('asset.hardware.specifications')

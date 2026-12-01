@@ -28,6 +28,8 @@ class WifiAccessPointImport implements ToModel, WithHeadingRow, WithValidation, 
         $mac  = $row['mac'] ?? $row['Mac'] ?? $row['mac_address'] ?? null;
         $area = $row['area'] ?? $row['Area'] ?? null;
         $type = $row['type'] ?? $row['Type'] ?? $row['ap_type'] ?? null;
+        $factory = $row['factory'] ?? $row['Factory'] ?? $row['factory_location'] ?? null;
+        $locationId = \App\Filament\Support\InfrastructureFactoryHelper::resolveLocationIdByName($factory);
 
         if (empty($name) && empty($ip) && empty($mac) && empty($area)) {
             return null;
@@ -60,19 +62,21 @@ class WifiAccessPointImport implements ToModel, WithHeadingRow, WithValidation, 
             return NetworkInfrastructure::updateOrCreate(
                 ['mac_address' => $mac],
                 [
-                    'category'   => 'wifi',
-                    'name'       => trim($name),
-                    'ip_address' => $ip,
-                    'vlan_id'    => $vlanId,
-                    'area'       => $area ? trim($area) : null,
-                    'ap_type'    => $type ? trim($type) : null,
-                    'status'     => 'active',
+                    'category'    => 'wifi',
+                    'location_id' => $locationId,
+                    'name'        => trim($name),
+                    'ip_address'  => $ip,
+                    'vlan_id'     => $vlanId,
+                    'area'        => $area ? trim($area) : null,
+                    'ap_type'     => $type ? trim($type) : null,
+                    'status'      => 'active',
                 ]
             );
         }
 
         return new NetworkInfrastructure([
             'category'    => 'wifi',
+            'location_id' => $locationId,
             'name'        => trim($name),
             'ip_address'  => $ip,
             'vlan_id'     => $vlanId,

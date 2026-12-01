@@ -30,6 +30,8 @@ class PeripheralType extends Model
         'bg_color',
         'quantity_in_stock',
         'default_lifecycle',
+        'asset_category',
+        'default_hardware_type_id',
         'suggestion_min_stock',
     ];
 
@@ -73,6 +75,16 @@ class PeripheralType extends Model
             ->get()
             ->pluck('peripherals_type', 'id')
             ->toArray();
+    }
+
+    public function defaultHardwareType()
+    {
+        return $this->belongsTo(HardwareType::class, 'default_hardware_type_id');
+    }
+
+    public function isTrackableAsset(): bool
+    {
+        return !empty($this->asset_category);
     }
 
     public function peripherals()

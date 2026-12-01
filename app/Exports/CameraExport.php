@@ -23,16 +23,18 @@ class CameraExport implements FromCollection, WithHeadings, WithMapping, ShouldA
     public function collection()
     {
         if ($this->records && $this->records->isNotEmpty()) {
+            $this->records->loadMissing('location');
             return $this->records;
         }
 
-        return NetworkInfrastructure::camera()->orderBy('name')->get();
+        return NetworkInfrastructure::camera()->with('location')->orderBy('name')->get();
     }
 
     public function headings(): array
     {
         return [
             'No.',
+            'Factory',
             'Channel',
             'Camera Name',
             'Area',
@@ -52,6 +54,7 @@ class CameraExport implements FromCollection, WithHeadings, WithMapping, ShouldA
 
         return [
             $index,
+            $record->location?->name ?? 'Unassigned',
             $record->channel ?? '',
             $record->name ?? 'N/A',
             $record->area ?? 'N/A',

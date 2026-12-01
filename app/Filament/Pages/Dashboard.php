@@ -83,6 +83,7 @@ class Dashboard extends Page
         $this->filters['mode']       ??= 'month';
         $this->filters['month']      ??= $now->format('m/Y');
         $this->filters['year']       ??= (int) $now->year;
+        $this->filters['factory_id'] ??= 'all';
         $this->filters['department'] ??= 'all';
         $this->loadStats();
     }
@@ -115,6 +116,14 @@ class Dashboard extends Page
                     ->live()
                     ->afterStateUpdated(fn () => $this->loadStats()),
 
+                Forms\Components\Select::make('factory_id')
+                    ->label(__('Factory / Location'))
+                    ->options(fn () => ['all' => __('All Factories')] + \App\Models\DeviceLocation::getSelectOptions())
+                    ->default('all')
+                    ->live()
+                    ->afterStateUpdated(fn () => $this->loadStats())
+                    ->columnSpan(1),
+
                 Forms\Components\Select::make('department')
                     ->label(__('Department'))
                     ->options(fn () => Cache::remember('dashboard.filter_department_options', 600, fn () => $this->buildDepartmentFilterOptions()))
@@ -134,32 +143,37 @@ class Dashboard extends Page
         $mode             = $this->filters['mode']       ?? 'month';
         $month            = $this->filters['month']      ?? now()->format('m/Y');
         $year             = (int) ($this->filters['year'] ?? now()->year);
+        $factoryRaw       = $this->filters['factory_id'] ?? 'all';
+        $factoryId        = ($factoryRaw !== 'all' && is_numeric($factoryRaw)) ? (int) $factoryRaw : null;
         $department       = $this->filters['department'] ?? 'all';
         $departmentFilter = $department === 'all' ? null : $department;
 
         // Cache statistics for 5 minutes to boost performance
-        $cacheKey = "dashboard_stats_{$mode}_{$month}_{$year}_{$department}";
-        
-        $stats = \Illuminate\Support\Facades\Cache::remember($cacheKey, 300, function () use ($departmentFilter, $mode, $month, $year) {
+        $cacheKey = "dashboard_stats_{$mode}_{$month}_{$year}_{$factoryRaw}_{$department}";
+
+        $stats = \Illuminate\Support\Facades\Cache::remember($cacheKey, 300, function () use ($departmentFilter, $factoryId, $mode, $month, $year) {
             return [
-                'assetStats' => $this->buildAssetStats($departmentFilter),
-                'softwareStats' => $this->buildSoftwareStats($departmentFilter),
-                'consumableStats' => $this->buildConsumableStats($mode, $month, $year, $departmentFilter),
+                'assetStats' => $this->buildAssetStats($departmentFilter, $factoryId),
+                'softwareStats' => $this->buildSoftwareStats($departmentFilter, $factoryId),
+                'consumableStats' => $this->buildConsumableStats($mode, $month, $year, $departmentFilter, $factoryId),
             ];
         });
 
         $this->assetStats = $stats['assetStats'];
-        $this->bitlockerStats = Hardware::getBitlockerCoverageStats($departmentFilter);
+        $this->bitlockerStats = Hardware::getBitlockerCoverageStats($departmentFilter, $factoryId);
         $this->softwareStats = $stats['softwareStats'];
         $this->consumableStats = $stats['consumableStats'];
     }
 
-    protected function buildAssetStats(?string $department): array
+    protected function buildAssetStats(?string $department, ?int $factoryId = null): array
     {
-        $totalAssets = Asset::count();
+        $totalAssets = Asset::query()
+            ->when($factoryId, fn ($q) => $q->where('factory_id', $factoryId))
+            ->count();
 
         // High-level type (Hardware / Software)
         $byTypeRaw = Asset::query()
+            ->when($factoryId, fn ($q) => $q->where('factory_id', $factoryId))
             ->selectRaw('asset_type, COUNT(*) as qty')
             ->groupBy('asset_type')
             ->pluck('qty', 'asset_type')
@@ -168,49 +182,94 @@ class Dashboard extends Page
 
         // Hardware details by hardware type counts
         $byHardwareTypeRaw = Hardware::query()
-            ->selectRaw('hardware_type as type_id, COUNT(*) as qty')
-            ->groupBy('hardware_type')
+            ->join('assets', 'assets.id', '=', 'hardware.asset_id')
+            ->when($factoryId, fn ($q) => $q->where('assets.factory_id', $factoryId))
+            ->selectRaw('hardware.hardware_type as type_id, COUNT(*) as qty')
+            ->groupBy('hardware.hardware_type')
             ->orderByDesc('qty')
             ->pluck('qty', 'type_id')
             ->toArray();
 
-        // Map IDs to translated names using the model
-        $hwTypeNames = HardwareType::whereIn('id', array_keys($byHardwareTypeRaw))
-            ->get()
-            ->pluck('hardware_type', 'id');
+        $hwTypes = HardwareType::whereIn('id', array_keys($byHardwareTypeRaw))->get()->keyBy('id');
 
         $byHardwareType = [];
+        $byCategory = [
+            HardwareType::CATEGORY_COMPUTER => 0,
+            HardwareType::CATEGORY_MONITOR => 0,
+            HardwareType::CATEGORY_TOOL => 0,
+        ];
         foreach ($byHardwareTypeRaw as $id => $qty) {
-            $name = $hwTypeNames[$id] ?? __('Unknown');
+            $hwType = $hwTypes->get($id);
+            $name = $hwType?->hardware_type ?? __('Unknown');
             $byHardwareType[$name] = $qty;
+            $cat = $hwType?->category ?? HardwareType::CATEGORY_COMPUTER;
+            if (isset($byCategory[$cat])) {
+                $byCategory[$cat] += (int) $qty;
+            }
         }
 
-        // Assignments by department - OPTIMIZED: Use SQL groupBy
+        // Breakdown by Factory (all factories across system)
+        $factoriesMap = \App\Models\DeviceLocation::getSelectOptions();
+        $rawFactoryCounts = Asset::query()
+            ->where('assets.asset_type', 'hardware')
+            ->selectRaw('factory_id, COUNT(*) as qty')
+            ->groupBy('factory_id')
+            ->pluck('qty', 'factory_id')
+            ->toArray();
+
+        $byFactory = [];
+        foreach ($factoriesMap as $fId => $fName) {
+            $byFactory[] = [
+                'id' => $fId,
+                'name' => $fName,
+                'qty' => (int) ($rawFactoryCounts[$fId] ?? 0),
+            ];
+        }
+        $unassignedFactoryQty = (int) ($rawFactoryCounts[''] ?? $rawFactoryCounts[null] ?? 0);
+
+        // Assignments by department
         $byDept = Assignment::query()
-            ->join('users', 'assignments.employee_id', '=', 'users.id_num')
-            ->selectRaw('users.department, COUNT(DISTINCT asset_id) as qty')
-            ->when($department, fn ($q) => $q->where('users.department', $department))
-            ->groupBy('users.department')
+            ->join('assets', 'assignments.asset_id', '=', 'assets.id')
+            ->leftJoin('users', 'assignments.employee_id', '=', 'users.manv')
+            ->whereNull('assignments.end_date')
+            ->when($factoryId, fn ($q) => $q->where('assets.factory_id', $factoryId))
+            ->when($department, function ($q) use ($department) {
+                $q->where(function ($d) use ($department) {
+                    $d->where('assignments.assigned_department', $department)
+                        ->orWhere('users.department', $department);
+                });
+            })
+            ->selectRaw("COALESCE(NULLIF(assignments.assigned_department, ''), NULLIF(users.department, ''), NULLIF(assets.department, '')) as dept, COUNT(DISTINCT assignments.asset_id) as qty")
+            ->havingRaw("dept IS NOT NULL AND dept != ''")
+            ->groupBy('dept')
             ->orderByDesc('qty')
             ->take(8)
-            ->pluck('qty', 'department')
+            ->pluck('qty', 'dept')
             ->toArray();
 
         return [
-            'total'            => $totalAssets,
-            'by_type'          => $byTypeRaw,
-            'by_hardware_type' => $byHardwareType,
-            'by_department'    => $byDept,
+            'total'                  => $totalAssets,
+            'by_type'                => $byTypeRaw,
+            'by_hardware_type'       => $byHardwareType,
+            'by_category'            => $byCategory,
+            'by_factory'             => $byFactory,
+            'unassigned_factory_qty' => $unassignedFactoryQty,
+            'by_department'          => $byDept,
         ];
     }
 
-    protected function buildSoftwareStats(?string $department): array
+    protected function buildSoftwareStats(?string $department, ?int $factoryId = null): array
     {
-        $totalSoftware = Software::count();
+        $totalSoftware = Asset::query()
+            ->where('asset_type', 'software')
+            ->when($factoryId, fn ($q) => $q->where('factory_id', $factoryId))
+            ->count();
 
         $byLicenseTypeRaw = Software::query()
-            ->selectRaw('license_type as type_id, COUNT(*) as qty')
-            ->groupBy('license_type')
+            ->join('assets', 'assets.id', '=', 'software.asset_id')
+            ->when($factoryId, fn ($q) => $q->where('assets.factory_id', $factoryId))
+            ->selectRaw('software.license_type as type_id, COUNT(*) as qty')
+            ->groupBy('software.license_type')
             ->pluck('qty', 'type_id')
             ->toArray();
         arsort($byLicenseTypeRaw);
@@ -225,17 +284,19 @@ class Dashboard extends Page
             $byLicenseType[$name] = $qty;
         }
 
-        // TOP departments for software - OPTIMIZED: Use SQL groupBy
+        // TOP departments for software
         $byDept = Assignment::query()
             ->join('assets', 'assignments.asset_id', '=', 'assets.id')
-            ->join('users', 'assignments.employee_id', '=', 'users.id_num')
+            ->leftJoin('users', 'assignments.employee_id', '=', 'users.manv')
             ->where('assets.asset_type', 'software')
-            ->selectRaw('users.department, COUNT(DISTINCT asset_id) as qty')
+            ->when($factoryId, fn ($q) => $q->where('assets.factory_id', $factoryId))
+            ->selectRaw("COALESCE(NULLIF(users.department, ''), NULLIF(assignments.assigned_department, '')) as dept, COUNT(DISTINCT asset_id) as qty")
             ->when($department, fn ($q) => $q->where('users.department', $department))
-            ->groupBy('users.department')
+            ->havingRaw("dept IS NOT NULL AND dept != ''")
+            ->groupBy('dept')
             ->orderByDesc('qty')
             ->take(8)
-            ->pluck('qty', 'department')
+            ->pluck('qty', 'dept')
             ->toArray();
 
         return [
@@ -245,7 +306,7 @@ class Dashboard extends Page
         ];
     }
 
-    protected function buildConsumableStats(string $mode, string $month, int $year, ?string $department): array
+    protected function buildConsumableStats(string $mode, string $month, int $year, ?string $department, ?int $factoryId = null): array
     {
         if ($mode === 'month') {
             $periodLabel   = $month;
@@ -258,6 +319,9 @@ class Dashboard extends Page
         }
         if ($department) {
             $outboundQuery->where('department', $department);
+        }
+        if ($factoryId) {
+            $outboundQuery->whereHas('user', fn ($u) => $u->where('factory_id', $factoryId));
         }
 
         $totalIn  = (int) $inboundQuery->sum('quantity');

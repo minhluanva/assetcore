@@ -50,8 +50,15 @@ class AssetStatusResolver
         return Assignment::query()
             ->where('asset_id', $asset->id)
             ->whereNull('end_date')
-            ->whereNotNull('employee_id')
-            ->where('employee_id', '!=', '')
+            ->where(function ($q) {
+                $q->where(function ($emp) {
+                    $emp->whereNotNull('employee_id')->where('employee_id', '!=', '');
+                })->orWhere(function ($dept) {
+                    $dept->whereNotNull('assigned_department')->where('assigned_department', '!=', '');
+                })->orWhere(function ($loc) {
+                    $loc->whereNotNull('assigned_location')->where('assigned_location', '!=', '');
+                });
+            })
             ->exists();
     }
 

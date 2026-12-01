@@ -14,23 +14,23 @@ class AssignmentResource extends Resource
 {
     protected static ?string $model = Assignment::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-document-duplicate';
+    protected static ?string $navigationIcon = 'heroicon-o-computer-desktop';
 
     protected static bool $shouldRegisterNavigation = false;
 
     public static function getModelLabel(): string
     {
-        return __('Assignment');
+        return __('Computer');
     }
 
     public static function getPluralModelLabel(): string
     {
-        return __('Assignments');
+        return __('Computers');
     }
 
     public static function getNavigationLabel(): string
     {
-        return __('Assignments');
+        return __('Computers');
     }
 
     public static function form(Form $form): Form

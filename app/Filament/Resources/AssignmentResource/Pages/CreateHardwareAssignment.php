@@ -27,18 +27,28 @@ use Illuminate\Support\Str;
 class CreateHardwareAssignment extends CreateRecord
 {
     protected static string $resource = AssignmentResource::class;
-    
+
     public ?string $assetType = 'hardware';
+    public ?string $hardwareCategory = HardwareType::CATEGORY_COMPUTER;
 
     public function form(Form $form): Form
     {
+        $allowDept = in_array($this->hardwareCategory, [
+            HardwareType::CATEGORY_MONITOR,
+            HardwareType::CATEGORY_TOOL,
+        ], true);
+        $showTypeField = !CommonFormComponents::shouldHideSingleCategoryType($this->hardwareCategory);
+
         return $form
             ->schema([
                 // Main content column (left side)
                 Group::make()
                     ->schema([
-                        Section::make(__('User Assignment'))
+                        Section::make($allowDept ? __('Employee / Department Assignment') : __('User Assignment'))
                             ->icon('heroicon-o-user')
+                            ->description($allowDept
+                                ? __('Assign to an employee, or directly to a department / area for shared equipment.')
+                                : null)
                             ->schema([
                                 Grid::make(2)
                                     ->schema([
@@ -58,6 +68,7 @@ class CreateHardwareAssignment extends CreateRecord
                                                 $user = \App\Models\User::where('manv', $value)->first();
                                                 return $user ? \App\Models\User::toSelectOption($user) : null;
                                             })
+                                            ->nullable()
                                             ->inlineLabel(),
                                         \Filament\Forms\Components\DatePicker::make('assignment_date')
                                             ->label(__('Assignment Date'))
@@ -66,48 +77,47 @@ class CreateHardwareAssignment extends CreateRecord
                                             ->default(now())
                                             ->required()
                                             ->inlineLabel(),
+                                        TextInput::make('assigned_department')
+                                            ->label(__('Assigned Department'))
+                                            ->placeholder(__('e.g., Carseat, Airbag, Office, MIC...'))
+                                            ->datalist(fn () => CommonFormComponents::getDepartmentDatalistOptions())
+                                            ->visible($allowDept)
+                                            ->inlineLabel(),
+                                        TextInput::make('assigned_location')
+                                            ->label(__('Area / Position / Line'))
+                                            ->placeholder(__('e.g., Line 1, QC Desk, Meeting Room...'))
+                                            ->visible($allowDept)
+                                            ->inlineLabel(),
                                     ]),
                             ]),
 
-                        CommonFormComponents::getBasicDetailsSection($this->assetType, 'Dell, HP, Lenovo', 'Optiplex 7010, EliteBook 840 G7'),
+                        CommonFormComponents::getBasicDetailsSection($this->assetType, 'Dell, HP, Lenovo', 'Optiplex 7010, EliteBook 840 G7', false),
 
                         Section::make(__('Hardware Details'))
                             ->icon('heroicon-o-computer-desktop')
                             ->schema([
                                 Grid::make(2)
                                     ->schema([
-                                        Select::make('hardware_type')
-                                            ->label(__('Hardware Type'))
-                                            ->options(fn() => HardwareType::pluck('hardware_type', 'id'))
-                                            ->required()
-                                            ->live()
-                                            ->createOptionForm([
-                                                TextInput::make('hardware_type')
-                                                    ->required()
-                                                    ->placeholder('Desktop, Laptop, Server'),
-                                            ])
-                                            ->createOptionUsing(function ($data) {
-                                                $hardwareType = HardwareType::create(['hardware_type' => $data['hardware_type']]);
-                                                return $hardwareType->id;
-                                            })
-                                            ->searchable()
-                                            ->preload()
-                                            ->inlineLabel(),
+                                        CommonFormComponents::getHardwareTypeField($this->hardwareCategory),
                                         TextInput::make('IS_Code')
                                             ->label('IS Code')
                                             ->required()
                                             ->placeholder('SN123456789')
+                                            ->columnSpan($showTypeField ? 1 : 2)
                                             ->inlineLabel(),
-                                    ]),                                 Grid::make(2)
+                                    ]),
+                                Grid::make(2)
                                     ->schema([
                                         Textarea::make('specifications')
                                             ->label(__('Specifications'))
-                                            ->rows(3)
-                                            ->placeholder('Intel Core i7, 16GB RAM, 512GB SSD...')
+                                            ->rows($allowDept ? 2 : 3)
+                                            ->placeholder($this->hardwareCategory === HardwareType::CATEGORY_COMPUTER
+                                                ? 'Intel Core i7, 16GB RAM, 512GB SSD...'
+                                                : __('Model, brand, size, capacity, notes...'))
                                             ->columnSpan(1),
                                         Textarea::make('remarks')
                                             ->label(__('Remarks'))
-                                            ->rows(3)
+                                            ->rows($allowDept ? 2 : 3)
                                             ->placeholder(__('Additional information...'))
                                             ->columnSpan(1),
                                     ]),
@@ -119,7 +129,7 @@ class CreateHardwareAssignment extends CreateRecord
                 // Sidebar column (right side)
                 Group::make()
                     ->schema([
-                        CommonFormComponents::getVendorSection(),
+                        CommonFormComponents::getVendorSection(!$allowDept, $allowDept),
                         // CommonFormComponents::getPurchaseSection(),
                         CommonFormComponents::getLifecycleSection(),
                     ])
@@ -139,6 +149,9 @@ class CreateHardwareAssignment extends CreateRecord
                 'asset_status' => $data['asset_status'] ?? 1,
                 'model_id' => $data['model_id'] ?? null,
                 'cost_code' => $data['cost_code'] ?? null,
+                'factory_id' => $data['factory_id'] ?? null,
+                'department' => $data['assigned_department'] ?? null,
+                'area' => $data['assigned_location'] ?? null,
                 'Asset_Code' => $data['Asset_Code'] ?? null,
                 'remarks' => $data['remarks'] ?? null,
             ]);
@@ -197,14 +210,27 @@ class CreateHardwareAssignment extends CreateRecord
                 ]);
             }
 
-            // 4. Create Assignment
+            // 4. Create Assignment (either to employee, department/location, or stock placeholder if none given)
+            $assignedDept = $data['assigned_department'] ?? null;
+            if (empty($assignedDept) && !empty($data['manv'])) {
+                $assignedDept = \App\Models\User::where('manv', $data['manv'])->value('department');
+            }
+
+            $hasHolder = !empty($data['manv']) || !empty($assignedDept) || !empty($data['assigned_location']);
+            $inactiveStatusId = \App\Models\AssignmentStatus::findByEnglishName('Inactive')?->id ?? 2;
+            $activeStatusId = \App\Models\AssignmentStatus::findByEnglishName('Active')?->id ?? 1;
+
             $assignment = Assignment::create([
                 'asset_id' => $asset->id,
-                'employee_id' => $data['manv'],
-                'assignment_status' => 1, // Active
+                'employee_id' => $data['manv'] ?? null,
+                'assigned_department' => $assignedDept,
+                'assigned_location' => $data['assigned_location'] ?? null,
+                'assignment_status' => $hasHolder ? $activeStatusId : $inactiveStatusId,
                 'start_date' => $data['assignment_date'] ?? now(),
                 'end_date' => null,
             ]);
+
+            \App\Helpers\AssetStatusResolver::sync($asset->fresh());
 
             return $assignment;
         });
@@ -212,6 +238,6 @@ class CreateHardwareAssignment extends CreateRecord
 
     protected function getRedirectUrl(): string
     {
-        return AssignmentResource::getUrl('index');
+        return static::getResource()::getUrl('index');
     }
 }

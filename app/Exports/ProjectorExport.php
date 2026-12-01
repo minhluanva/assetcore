@@ -23,16 +23,18 @@ class ProjectorExport implements FromCollection, WithHeadings, WithMapping, Shou
     public function collection()
     {
         if ($this->records && $this->records->isNotEmpty()) {
+            $this->records->loadMissing('location');
             return $this->records;
         }
 
-        return NetworkInfrastructure::projector()->orderBy('id', 'asc')->get();
+        return NetworkInfrastructure::projector()->with('location')->orderBy('id', 'asc')->get();
     }
 
     public function headings(): array
     {
         return [
             'No.1',
+            'Factory',
             'Asset code',
             'Status',
             'Name',
@@ -53,6 +55,7 @@ class ProjectorExport implements FromCollection, WithHeadings, WithMapping, Shou
 
         return [
             $index,
+            $record->location?->name ?? 'Unassigned',
             $record->asset_code ?: 'N/A',
             ucfirst($record->status ?? 'active'),
             $record->name ?? 'N/A',

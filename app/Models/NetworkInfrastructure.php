@@ -14,6 +14,7 @@ class NetworkInfrastructure extends Model
 
     protected $fillable = [
         'category',
+        'location_id',
         'name',
         'asset_code',
         'connection',
@@ -28,6 +29,20 @@ class NetworkInfrastructure extends Model
         'channel',
         'image',
     ];
+
+    public function location(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(DeviceLocation::class, 'location_id');
+    }
+
+    public function scopeLocation(Builder $query, ?int $locationId): Builder
+    {
+        if ($locationId === null) {
+            return $query;
+        }
+
+        return $query->where('location_id', $locationId);
+    }
 
     /**
      * Scope: only WiFi access points.

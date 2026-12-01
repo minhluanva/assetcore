@@ -55,6 +55,7 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
 
     public array $reportFilters = [
         'selectedMonth' => null,
+        'selectedFactory' => null,
         'selectedUser' => null,
         'selectedDepartment' => null,
     ];
@@ -239,7 +240,7 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
     {
         return $form
             ->schema([
-                Forms\Components\Grid::make(3)
+                Forms\Components\Grid::make(4)
                     ->schema([
                         Forms\Components\Select::make('selectedMonth')
                             ->label(__('Select Month'))
@@ -248,6 +249,14 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
                             ->required()
                             ->live()
                             ->searchable(),
+
+                        Forms\Components\Select::make('selectedFactory')
+                            ->label(__('Factory / Location'))
+                            ->options(fn() => \App\Models\DeviceLocation::getSelectOptions())
+                            ->placeholder(__('All Factories'))
+                            ->live()
+                            ->searchable()
+                            ->nullable(),
 
                         Forms\Components\Select::make('selectedUser')
                             ->label(__('Filter by User'))
@@ -272,6 +281,7 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
     public function getConsumablesTableQuery(): Builder
     {
         $selectedMonth = $this->reportFilters['selectedMonth'] ?? null;
+        $selectedFactory = $this->reportFilters['selectedFactory'] ?? null;
         $selectedUser = $this->reportFilters['selectedUser'] ?? null;
         $selectedDepartment = $this->reportFilters['selectedDepartment'] ?? null;
 
@@ -283,6 +293,9 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
             ->with(['peripheralType', 'inbound.model', 'user'])
             ->where('outbound_month', $selectedMonth);
 
+        if ($selectedFactory) {
+            $query->whereHas('user', fn ($u) => $u->where('factory_id', (int) $selectedFactory));
+        }
         if ($selectedUser) {
             $query->where('user_id', $selectedUser);
         }
@@ -296,6 +309,7 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
     public function getAssetsTableQuery(): Builder
     {
         $selectedMonth = $this->reportFilters['selectedMonth'] ?? null;
+        $selectedFactory = $this->reportFilters['selectedFactory'] ?? null;
         $selectedUser = $this->reportFilters['selectedUser'] ?? null;
         $selectedDepartment = $this->reportFilters['selectedDepartment'] ?? null;
 
@@ -304,9 +318,12 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
         }
 
         $query = Assignment::query()
-            ->with(['asset.model.brand', 'asset.hardware', 'user', 'status'])
+            ->with(['asset.factory', 'asset.model.brand', 'asset.hardware', 'user', 'status'])
             ->whereRaw("DATE_FORMAT(start_date, '%m/%Y') = ?", [$selectedMonth]);
 
+        if ($selectedFactory) {
+            $query->whereHas('asset', fn ($a) => $a->where('factory_id', (int) $selectedFactory));
+        }
         if ($selectedUser) {
             $user = \App\Models\User::find($selectedUser);
             if ($user) {
@@ -314,8 +331,9 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
             }
         }
         if ($selectedDepartment) {
-            $query->whereHas('user', function($q) use ($selectedDepartment) {
-                $q->where('department', $selectedDepartment);
+            $query->where(function ($q) use ($selectedDepartment) {
+                $q->whereHas('user', fn($uq) => $uq->where('department', $selectedDepartment))
+                    ->orWhere('assigned_department', $selectedDepartment);
             });
         }
 
@@ -334,7 +352,8 @@ class MonthlyOutboundReport extends Page implements HasForms, HasTable
 
     public function assetsTable(Table $table): Table
     {
-        return AssetsTable::make($table, $this->reportFilters['selectedMonth'] ?? null, $this->reportFilters['selectedUser'] ?? null, $this->reportFilters['selectedDepartment'] ?? null);
+        $factoryId = !empty($this->reportFilters['selectedFactory']) ? (int) $this->reportFilters['selectedFactory'] : null;
+        return AssetsTable::make($table, $this->reportFilters['selectedMonth'] ?? null, $this->reportFilters['selectedUser'] ?? null, $this->reportFilters['selectedDepartment'] ?? null, $factoryId);
     }
 }
 

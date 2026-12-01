@@ -77,29 +77,47 @@ class HandoverExportService
 
         if ($type === 'Inbound') {
             $employee = $handover->transferor ?: $handover->user;
-            $transferorName = $employee ? $employee->name : '';
-            $transferorDept = $employee ? $employee->department : '';
+            $firstAssignment = $handover->assignments->first();
+            $transferorName = $employee
+                ? $employee->name
+                : ($firstAssignment?->display_holder ?? '');
+            $transferorDept = $employee
+                ? $employee->department
+                : ($firstAssignment?->display_department ?? '');
             $recipientName = $handover->admin ? $handover->admin->name : __('Admin IT');
             $recipientDept = __('Bộ phận IS / Quản lý tài sản');
         } elseif ($type === 'Transfer') {
-            $recipientName = $handover->user ? $handover->user->name : '';
-            $recipientDept = $handover->user ? $handover->user->department : '';
-
             $firstAssignment = $handover->assignments->first();
+            $recipientName = $handover->user
+                ? $handover->user->name
+                : ($firstAssignment?->display_holder ?? '');
+            $recipientDept = $handover->user
+                ? $handover->user->department
+                : ($firstAssignment?->display_department ?? '');
+
             if ($firstAssignment) {
                 $previousAssignment = \App\Models\Assignment::where('asset_id', $firstAssignment->asset_id)
                     ->where('id', '<', $firstAssignment->id)
                     ->latest('id')
                     ->first();
                 $userA = $previousAssignment ? $previousAssignment->user : null;
-                $transferorName = $userA ? $userA->name : 'Unknown';
-                $transferorDept = $userA ? $userA->department : '';
+                $transferorName = $userA
+                    ? $userA->name
+                    : ($previousAssignment?->display_holder ?: 'Unknown');
+                $transferorDept = $userA
+                    ? $userA->department
+                    : ($previousAssignment?->display_department ?? '');
             }
         } else {
+            $firstAssignment = $handover->assignments->first();
             $transferorName = $handover->admin ? $handover->admin->name : __('Admin IT');
             $transferorDept = __('Bộ phận IS / Quản lý tài sản');
-            $recipientName = $handover->user ? $handover->user->name : '';
-            $recipientDept = $handover->user ? $handover->user->department : '';
+            $recipientName = $handover->user
+                ? $handover->user->name
+                : ($firstAssignment?->display_holder ?? '');
+            $recipientDept = $handover->user
+                ? $handover->user->department
+                : ($firstAssignment?->display_department ?? '');
         }
 
         $managerName = $handover->manager_name;

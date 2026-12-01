@@ -331,17 +331,22 @@ class Hardware extends Model
             'hardware.computer_type_groups',
             600,
             function () {
-                $types = HardwareType::query()->get(['id', 'hardware_type']);
+                $types = HardwareType::query()->get(['id', 'hardware_type', 'category']);
 
                 $laptopIds = [];
                 $desktopIds = [];
+                $otherComputerIds = [];
 
                 foreach ($types as $type) {
                     $name = strtolower(trim((string) $type->hardware_type));
+                    $cat = $type->category ?? null;
+
                     if ($type->id === 1 || str_contains($name, 'laptop')) {
                         $laptopIds[] = (int) $type->id;
                     } elseif ($type->id === 2 || str_contains($name, 'desktop') || $name === 'pc') {
                         $desktopIds[] = (int) $type->id;
+                    } elseif ($cat === HardwareType::CATEGORY_COMPUTER) {
+                        $otherComputerIds[] = (int) $type->id;
                     }
                 }
 
@@ -351,10 +356,34 @@ class Hardware extends Model
                 return [
                     'laptop' => $laptopIds,
                     'desktop' => $desktopIds,
-                    'computers' => array_values(array_unique(array_merge($laptopIds, $desktopIds))),
+                    'computers' => array_values(array_unique(array_merge($laptopIds, $desktopIds, $otherComputerIds))),
                 ];
             }
         );
+    }
+
+    public function getCategoryAttribute(): ?string
+    {
+        if ($this->hardwareType) {
+            return $this->hardwareType->category;
+        }
+
+        return null;
+    }
+
+    public function isComputer(): bool
+    {
+        return in_array((int) $this->hardware_type, self::getComputerHardwareTypeGroups()['computers'], true);
+    }
+
+    public function isMonitor(): bool
+    {
+        return in_array((int) $this->hardware_type, HardwareType::getTypeIdsByCategory(HardwareType::CATEGORY_MONITOR), true);
+    }
+
+    public function isTool(): bool
+    {
+        return in_array((int) $this->hardware_type, HardwareType::getTypeIdsByCategory(HardwareType::CATEGORY_TOOL), true);
     }
 
     /**
@@ -443,7 +472,7 @@ class Hardware extends Model
     /**
      * Aggregate BitLocker coverage statistics across Laptop and Desktop computers.
      */
-    public static function getBitlockerCoverageStats(?string $department = null): array
+    public static function getBitlockerCoverageStats(?string $department = null, ?int $factoryId = null): array
     {
         $groups = self::getComputerHardwareTypeGroups();
         $computerIds = $groups['computers'];
@@ -451,15 +480,21 @@ class Hardware extends Model
         $excludedStatusMap = AssetStatus::getBitlockerExcludedStatusMap();
         $excludedStatusNames = array_values($excludedStatusMap);
 
-        $applyDeptFilter = function ($q) use ($department) {
+        $applyDeptFilter = function ($q) use ($department, $factoryId) {
+            if ($factoryId !== null && $factoryId > 0) {
+                $q->where('assets.factory_id', $factoryId);
+            }
             if ($department !== null && $department !== '' && $department !== 'all') {
                 $q->whereExists(function ($sub) use ($department) {
                     $sub->selectRaw('1')
                         ->from('assignments')
-                        ->join('users', 'users.id_num', '=', 'assignments.employee_id')
+                        ->leftJoin('users', 'users.manv', '=', 'assignments.employee_id')
                         ->whereColumn('assignments.asset_id', 'assets.id')
                         ->whereNull('assignments.end_date')
-                        ->where('users.department', $department);
+                        ->where(function ($d) use ($department) {
+                            $d->where('users.department', $department)
+                                ->orWhere('assignments.assigned_department', $department);
+                        });
                 });
             }
         };
@@ -489,6 +524,10 @@ class Hardware extends Model
             'not_applicable' => 0,
             'unset' => 0,
             'not_enabled' => 0,
+            'pending' => 0,
+            'cannot_install' => 0,
+            'exempt_by_status' => 0,
+            'grand_total' => 0,
             'pct' => 0.0,
         ];
 
@@ -620,12 +659,34 @@ class Hardware extends Model
             $reasonsBreakdown[] = $item;
         }
 
+        $laptop['pending'] = $laptop['disabled'] + $laptop['unset'];
+        $laptop['cannot_install'] = $laptop['not_applicable'] + $exemptByStatusLaptop;
+        $laptop['exempt_by_status'] = $exemptByStatusLaptop;
+        $laptop['grand_total'] = $laptop['enabled'] + $laptop['pending'] + $laptop['cannot_install'];
+        $laptopInstallable = $laptop['enabled'] + $laptop['pending'];
+        $laptop['pct'] = $laptopInstallable > 0
+            ? round(($laptop['enabled'] / $laptopInstallable) * 100, 1)
+            : 0.0;
+
+        $desktop['pending'] = $desktop['disabled'] + $desktop['unset'];
+        $desktop['cannot_install'] = $desktop['not_applicable'] + $exemptByStatusDesktop;
+        $desktop['exempt_by_status'] = $exemptByStatusDesktop;
+        $desktop['grand_total'] = $desktop['enabled'] + $desktop['pending'] + $desktop['cannot_install'];
+        $desktopInstallable = $desktop['enabled'] + $desktop['pending'];
+        $desktop['pct'] = $desktopInstallable > 0
+            ? round(($desktop['enabled'] / $desktopInstallable) * 100, 1)
+            : 0.0;
+
         $totalComputers = $laptop['total'] + $desktop['total'];
         $enabledTotal = $laptop['enabled'] + $desktop['enabled'];
         $disabledTotal = $laptop['disabled'] + $desktop['disabled'];
         $notApplicableTotal = $laptop['not_applicable'] + $desktop['not_applicable'];
         $unsetTotal = $laptop['unset'] + $desktop['unset'];
         $notEnabledTotal = $disabledTotal + $notApplicableTotal + $unsetTotal;
+        $pendingTotal = $laptop['pending'] + $desktop['pending'];
+        $cannotInstallTotal = $laptop['cannot_install'] + $desktop['cannot_install'];
+        $grandTotal = $laptop['grand_total'] + $desktop['grand_total'];
+        $installableTotal = $enabledTotal + $pendingTotal;
 
         return [
             'total_computers' => $totalComputers,
@@ -634,13 +695,16 @@ class Hardware extends Model
             'not_applicable_total' => $notApplicableTotal,
             'unset_total' => $unsetTotal,
             'not_enabled_total' => $notEnabledTotal,
+            'pending_total' => $pendingTotal,
+            'cannot_install_total' => $cannotInstallTotal,
+            'grand_total' => $grandTotal,
             'with_reason_total' => $withReasonTotal,
             'exempt_by_status_total' => $exemptByStatusTotal,
             'exempt_by_status_laptop' => $exemptByStatusLaptop,
             'exempt_by_status_desktop' => $exemptByStatusDesktop,
             'reasons_breakdown' => $reasonsBreakdown,
-            'coverage_pct' => $totalComputers > 0
-                ? round(($enabledTotal / $totalComputers) * 100, 1)
+            'coverage_pct' => $installableTotal > 0
+                ? round(($enabledTotal / $installableTotal) * 100, 1)
                 : 0.0,
             'laptop' => $laptop,
             'desktop' => $desktop,

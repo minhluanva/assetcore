@@ -18,8 +18,9 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
     {
         try {
             $assets = Asset::with([
+                'factory',
                 'model.brand',
-                'hardware',
+                'hardware.hardwareType',
                 'software',
                 'peripherals',
                 'assetStatus',
@@ -60,9 +61,11 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
         return [
             // Asset Information
             'Asset ID',
+            'Factory / Location',
             'IS Code',
             'Asset Code',
             'Asset Type',
+            'Sub Type',
             'Asset Name',
             'Specifications',
             'RAM',
@@ -79,6 +82,7 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
             'Assigned Employee ID',
             'Assigned Employee Name',
             'Department',
+            'Area / Position',
             'Assignment Status',
             'Assignment Start Date',
             'Assignment End Date'
@@ -191,9 +195,11 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
             return [
                 // Asset Basic Information
                 $asset->id,
+                $asset->factory?->name ?? 'Unassigned',
                 $isCode,
                 $asset->Asset_Code ?? 'N/A',
                 $asset->asset_type ?? 'N/A',
+                $asset->hardware?->hardwareType?->hardware_type ?? 'N/A',
                 trim($assetName) ?: 'N/A',
                 $specifications,
                 $ramStr,
@@ -208,8 +214,9 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
 
                 // Assignment Information
                 $user ? $user->manv : 'N/A',
-                $user ? $user->name : 'N/A',
-                $user ? $user->department : 'N/A',
+                $user ? $user->name : ($assignment?->display_holder ?? 'N/A'),
+                $assignment?->assigned_department ?: ($user?->department ?: ($asset->department ?: 'N/A')),
+                $assignment?->assigned_location ?: ($asset->area ?: 'N/A'),
                 $assignment && $assignment->status ? $assignment->status->assignment_status : 'N/A',
                 $assignment && $assignment->start_date ? \Carbon\Carbon::parse($assignment->start_date)->toDateString() : 'N/A',
                 $assignment && $assignment->end_date ? \Carbon\Carbon::parse($assignment->end_date)->toDateString() : 'N/A',
@@ -223,7 +230,7 @@ class AssetReportExport implements FromCollection, WithHeadings, WithMapping, Sh
 
     private function getEmptyRow()
     {
-        return array_fill(0, 17, 'N/A');
+        return array_fill(0, count($this->headings()), 'N/A');
     }
 
     public function styles(Worksheet $sheet)

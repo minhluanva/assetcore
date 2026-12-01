@@ -35,62 +35,50 @@ class CreateHardwareAsset extends CreateRecord
 
     public ?string $modelPlaceholder = 'Optiplex 7010, EliteBook 840 G7, ThinkPad X1 Carbon';
 
+    public ?string $hardwareCategory = null;
+
     public function form(Form $form): Form
     {
+        $allowDeptAssignment = in_array($this->hardwareCategory, [
+            HardwareType::CATEGORY_MONITOR,
+            HardwareType::CATEGORY_TOOL,
+        ], true);
+        $showTypeField = !CommonFormComponents::shouldHideSingleCategoryType($this->hardwareCategory);
+
         return $form
             ->schema([
                 // Main content column (left side)
                 Group::make()
                     ->schema([
-                        CommonFormComponents::getEmployeeAssignmentSection(),
+                        CommonFormComponents::getEmployeeAssignmentSection($allowDeptAssignment, $allowDeptAssignment),
 
-                        CommonFormComponents::getBasicDetailsSection($this->assetType, $this->brandPlaceholder, $this->modelPlaceholder),
+                        CommonFormComponents::getBasicDetailsSection($this->assetType, $this->brandPlaceholder, $this->modelPlaceholder, false),
 
-                        Section::make('Hardware Details')
+                        Section::make(__('Hardware Details'))
                             ->icon('heroicon-o-computer-desktop')
                             ->schema([
                                 Grid::make(2)
                                     ->schema([
-                                        Select::make('hardware_type')
-                                            ->label('Hardware Type')
-                                            ->options(fn() => HardwareType::pluck('hardware_type', 'id'))
-                                            ->required()
-                                            ->live()
-                                            ->createOptionForm([
-                                                TextInput::make('hardware_type')
-                                                    ->required()
-                                                    ->placeholder('Desktop, Laptop, Server'),
-                                            ])
-                                            ->createOptionUsing(function ($data) {
-                                                $hardwareType = HardwareType::create(['hardware_type' => $data['hardware_type']]);
-
-                                                Notification::make()
-                                                    ->title('Record Created')
-                                                    ->body("Hardware Type {$hardwareType->hardware_type} has been created.")
-                                                    ->success()
-                                                    ->send();
-
-                                                return $hardwareType->id;
-                                            })
-                                            ->searchable()
-                                            ->preload()
-                                            ->inlineLabel(),
+                                        CommonFormComponents::getHardwareTypeField($this->hardwareCategory),
                                         TextInput::make('IS_Code')
                                             ->label('IS Code')
                                             ->required()
                                             ->placeholder('SN123456789')
+                                            ->columnSpan($showTypeField ? 1 : 2)
                                             ->inlineLabel(),
                                     ]),
                                 Grid::make(2)
                                     ->schema([
                                         Textarea::make('specifications')
                                             ->label(__('specifications'))
-                                            ->rows(3)
-                                            ->placeholder('Intel Core i7-12700K, 32GB RAM, 1TB NVMe SSD...')
+                                            ->rows($allowDeptAssignment ? 2 : 3)
+                                            ->placeholder($this->hardwareCategory === HardwareType::CATEGORY_COMPUTER || $this->hardwareCategory === null
+                                                ? 'Intel Core i7-12700K, 32GB RAM, 1TB NVMe SSD...'
+                                                : __('Model, brand, size, capacity, notes...'))
                                             ->columnSpan(1),
                                         Textarea::make('remarks')
                                             ->label(__('remarks'))
-                                            ->rows(3)
+                                            ->rows($allowDeptAssignment ? 2 : 3)
                                             ->placeholder(__('Thông tin bổ sung khác...'))
                                             ->columnSpan(1),
                                     ]),
@@ -102,7 +90,7 @@ class CreateHardwareAsset extends CreateRecord
                 // Sidebar column (right side)
                 Group::make()
                     ->schema([
-                        CommonFormComponents::getVendorSection(),
+                        CommonFormComponents::getVendorSection(!$allowDeptAssignment, $allowDeptAssignment),
                         // CommonFormComponents::getPurchaseSection(),
                         CommonFormComponents::getLifecycleSection(),
                     ])
@@ -142,6 +130,9 @@ class CreateHardwareAsset extends CreateRecord
                     'asset_status' => $data['asset_status'] ?? null,
                     'model_id' => $modelId,
                     'cost_code' => $data['cost_code'] ?? null,
+                    'factory_id' => $data['factory_id'] ?? null,
+                    'department' => $data['assigned_department'] ?? null,
+                    'area' => $data['assigned_location'] ?? null,
                     'Asset_Code' => $data['Asset_Code'] ?? null,
                     'remarks' => $data['remarks'] ?? null,
                 ]);
@@ -192,8 +183,8 @@ class CreateHardwareAsset extends CreateRecord
                     ]);
                 }
 
-                // Create purchase record if purchase data exists
-                if (!empty($data['purchase_order_no']) || !empty($data['vendor_id'])) {
+                // Create purchase record if vendor is selected
+                if (!empty($data['vendor_id'])) {
                     Purchase::create([
                         'asset_id' => $asset->id,
                         'purchase_order_no' => $data['purchase_order_no'] ?? null,
@@ -205,8 +196,9 @@ class CreateHardwareAsset extends CreateRecord
                     ]);
                 }
 
-                // Create assignment if user is selected
-                if (!empty($data['manv'])) {
+                // Create assignment if employee, department, or location is selected
+                $hasHolder = !empty($data['manv']) || !empty($data['assigned_department']) || !empty($data['assigned_location']);
+                if ($hasHolder) {
                     // Get Assignment Status by matching Asset Status value
                     $assignmentStatusId = null;
                     if (!empty($data['asset_status'])) {
@@ -217,11 +209,18 @@ class CreateHardwareAsset extends CreateRecord
                         $assignmentStatusId = $activeStatus ? $activeStatus->id : 3;
                     }
 
+                    $assignedDept = $data['assigned_department'] ?? null;
+                    if (empty($assignedDept) && !empty($data['manv'])) {
+                        $assignedDept = \App\Models\User::where('manv', $data['manv'])->value('department');
+                    }
+
                     $assignment = \App\Models\Assignment::create([
                         'asset_id' => $asset->id,
-                        'employee_id' => $data['manv'],
+                        'employee_id' => $data['manv'] ?? null,
+                        'assigned_department' => $assignedDept,
+                        'assigned_location' => $data['assigned_location'] ?? null,
                         'assignment_status' => $assignmentStatusId,
-                        'start_date' => $data['acquisition_date'],
+                        'start_date' => $data['acquisition_date'] ?? now(),
                         'end_date' => null, // No end date for immediate assignment
                     ]);
 

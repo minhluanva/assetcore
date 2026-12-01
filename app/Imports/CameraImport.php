@@ -191,6 +191,8 @@ class CameraImport implements ToModel, WithHeadingRow, WithValidation, SkipsEmpt
         $channel   = $row['channel'] ?? $row['dau_kenh'] ?? $row['đầu kênh'] ?? null;
         $name      = $row['name'] ?? $row['camera_so'] ?? $row['camera số'] ?? $row['camera_name'] ?? null;
         $area      = $row['area'] ?? $row['vi_tri'] ?? $row['vị trí'] ?? null;
+        $factory   = $row['factory'] ?? $row['Factory'] ?? $row['xuong'] ?? $row['xưởng'] ?? null;
+        $locationId = \App\Filament\Support\InfrastructureFactoryHelper::resolveLocationIdByName($factory);
         $ip        = $row['ip'] ?? $row['ip_address'] ?? null;
         $vlan      = $row['vlan'] ?? $row['vlan_id'] ?? $row['VLAN'] ?? $row['VLAN_ID'] ?? null;
         $mac       = $row['mac'] ?? $row['mac_address'] ?? null;
@@ -249,6 +251,7 @@ class CameraImport implements ToModel, WithHeadingRow, WithValidation, SkipsEmpt
 
         $data = [
             'category'    => 'camera',
+            'location_id' => $locationId,
             'name'        => trim($name),
             'ip_address'  => $ip,
             'vlan_id'     => $vlanId,

@@ -77,6 +77,27 @@ class PeripheralsTypesResource extends Resource
                             ->suffix(__('Years'))
                             ->placeholder('8'),
                     ]),
+                Forms\Components\Section::make(__('Asset Management Mapping'))
+                    ->description(__('If items of this type should be tracked as fixed Assets (Computers, Monitors, Tools/CCDC) when issued from Stock Out, select the target category. Leave blank for consumables.'))
+                    ->columns(2)
+                    ->schema([
+                        Forms\Components\Select::make('asset_category')
+                            ->label(__('Target Asset Category'))
+                            ->options(\App\Models\HardwareType::categoryOptions())
+                            ->placeholder(__('Consumable only (No Asset created)'))
+                            ->nullable()
+                            ->live()
+                            ->afterStateUpdated(fn (callable $set) => $set('default_hardware_type_id', null)),
+                        Forms\Components\Select::make('default_hardware_type_id')
+                            ->label(__('Default Hardware / Tool Type'))
+                            ->options(fn (Forms\Get $get) => $get('asset_category')
+                                ? \App\Models\HardwareType::getOptionsByCategory($get('asset_category'))
+                                : [])
+                            ->placeholder(__('Select default type'))
+                            ->searchable()
+                            ->nullable()
+                            ->visible(fn (Forms\Get $get) => !empty($get('asset_category'))),
+                    ]),
                 Forms\Components\Section::make(__('Inventory Suggestion Settings'))
                     ->description(__('Configure the minimum stock threshold that triggers a restock suggestion for all materials of this type. Leave blank to use each material\'s own minimum stock.'))
                     ->schema([
@@ -108,6 +129,23 @@ class PeripheralsTypesResource extends Resource
                     ->label(__('Default Lifecycle'))
                     ->suffix(' ' . __('Years'))
                     ->sortable(),
+                TextColumn::make('asset_category')
+                    ->label(__('Asset Category'))
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => $state
+                        ? (\App\Models\HardwareType::categoryOptions()[$state] ?? $state)
+                        : __('Consumable'))
+                    ->color(fn (?string $state): string => match ($state) {
+                        'computer' => 'info',
+                        'monitor' => 'primary',
+                        'tool' => 'success',
+                        default => 'gray',
+                    })
+                    ->placeholder(__('Consumable')),
+                TextColumn::make('defaultHardwareType.hardware_type')
+                    ->label(__('Default Hardware Type'))
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('suggestion_min_stock')
                     ->label(__('Suggestion Min Stock'))
                     ->placeholder(__('Per-material'))

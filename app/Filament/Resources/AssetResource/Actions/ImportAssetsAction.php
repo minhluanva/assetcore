@@ -380,6 +380,7 @@ class ImportAssetsAction extends Action
         $costContext = $this->normalizeCostCode($data, $rowNumber);
         $vendorId = $this->normalizeVendor($data, $rowNumber);
         $assetStatusId = $this->normalizeAssetStatus($data, $rowNumber);
+        $factoryId = \App\Filament\Support\InfrastructureFactoryHelper::resolveLocationIdByName($data['factory'] ?? null);
 
         // Create the main asset record
         $assetData = [
@@ -387,6 +388,7 @@ class ImportAssetsAction extends Action
             'asset_status' => $assetStatusId,
             'model_id' => $modelId,
             'cost_code' => $costContext['cost_code_id'],
+            'factory_id' => $factoryId,
         ];
 
         // Only add Asset_Code for hardware assets

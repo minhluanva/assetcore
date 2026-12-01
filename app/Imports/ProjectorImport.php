@@ -19,6 +19,8 @@ class ProjectorImport implements ToModel, WithHeadingRow, WithValidation, SkipsE
         $status     = $row['status'] ?? $row['Status'] ?? 'active';
         $name       = $row['name'] ?? $row['Name'] ?? null;
         $location   = $row['location'] ?? $row['Location'] ?? $row['area'] ?? $row['Area'] ?? null;
+        $factory    = $row['factory'] ?? $row['Factory'] ?? null;
+        $locationId = \App\Filament\Support\InfrastructureFactoryHelper::resolveLocationIdByName($factory);
         $owner      = $row['condition'] ?? $row['Condition'] ?? $row['owner'] ?? $row['Owner'] ?? 'company';
         $notes      = $row['notes'] ?? $row['Notes'] ?? null;
 
@@ -46,13 +48,14 @@ class ProjectorImport implements ToModel, WithHeadingRow, WithValidation, SkipsE
         $normalizedOwner = str_contains($owner, 'rent') || str_contains($owner, 'thuê') ? 'rent' : 'company';
 
         $dataToSave = [
-            'category'   => 'projector',
-            'name'       => $name,
-            'asset_code' => $assetCode,
-            'status'     => $normalizedStatus,
-            'area'       => $location,
-            'owner'      => $normalizedOwner,
-            'notes'      => $notes,
+            'category'    => 'projector',
+            'location_id' => $locationId,
+            'name'        => $name,
+            'asset_code'  => $assetCode,
+            'status'      => $normalizedStatus,
+            'area'        => $location,
+            'owner'       => $normalizedOwner,
+            'notes'       => $notes,
         ];
 
         // 1. Match by Asset Code (if available)

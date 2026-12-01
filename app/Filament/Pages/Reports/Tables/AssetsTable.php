@@ -8,10 +8,10 @@ use Filament\Tables\Columns\TextColumn;
 
 class AssetsTable
 {
-    public static function make(Table $table, ?string $month = null, ?string $userId = null, ?string $department = null): Table
+    public static function make(Table $table, ?string $month = null, ?string $userId = null, ?string $department = null, ?int $factoryId = null): Table
     {
         return $table
-            ->query(function () use ($month, $userId, $department) {
+            ->query(function () use ($month, $userId, $department, $factoryId) {
                 if (!$month) {
                     return Assignment::query()->whereRaw('1 = 0');
                 }
@@ -21,10 +21,13 @@ class AssetsTable
                 $year = (int) $monthParts[1];
 
                 $query = Assignment::query()
-                    ->with(['asset.model.brand', 'asset.hardware', 'user', 'status'])
+                    ->with(['asset.factory', 'asset.model.brand', 'asset.hardware', 'user', 'status'])
                     ->whereYear('start_date', $year)
                     ->whereMonth('start_date', $monthNum);
 
+                if ($factoryId) {
+                    $query->whereHas('asset', fn ($q) => $q->where('factory_id', $factoryId));
+                }
                 if ($userId) {
                     $user = \App\Models\User::find($userId);
                     if ($user) {
@@ -32,14 +35,20 @@ class AssetsTable
                     }
                 }
                 if ($department) {
-                    $query->whereHas('user', function ($q) use ($department) {
-                        $q->where('department', $department);
+                    $query->where(function ($q) use ($department) {
+                        $q->whereHas('user', fn ($uq) => $uq->where('department', $department))
+                            ->orWhere('assigned_department', $department);
                     });
                 }
 
                 return $query;
             })
             ->columns([
+                TextColumn::make('asset.factory.name')
+                    ->label(__('Factory'))
+                    ->badge()
+                    ->placeholder(__('Unassigned'))
+                    ->sortable(),
                 TextColumn::make('asset.asset_type')
                     ->label(__('Asset Type'))
                     ->formatStateUsing(fn($state) => ucfirst($state))

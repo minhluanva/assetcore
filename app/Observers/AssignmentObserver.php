@@ -11,11 +11,13 @@ class AssignmentObserver
     public function created(Assignment $assignment): void
     {
         $this->syncAssetStatus($assignment);
+        AssetObserver::flushCaches();
     }
 
     public function updated(Assignment $assignment): void
     {
         $this->syncAssetStatus($assignment);
+        AssetObserver::flushCaches();
     }
 
     public function deleted(Assignment $assignment): void
@@ -23,6 +25,7 @@ class AssignmentObserver
         if ($asset = Asset::find($assignment->asset_id)) {
             AssetStatusResolver::sync($asset);
         }
+        AssetObserver::flushCaches();
     }
 
     protected function syncAssetStatus(Assignment $assignment): void

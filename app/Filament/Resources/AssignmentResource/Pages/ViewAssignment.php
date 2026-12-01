@@ -30,6 +30,22 @@ class ViewAssignment extends \App\Filament\Resources\AssetResource\Pages\ViewAss
 {
     protected static string $resource = AssignmentResource::class;
 
+    protected function getHeaderActions(): array
+    {
+        return [
+            Actions\Action::make('print_qr_label')
+                ->label(__('Print QR Label'))
+                ->icon('heroicon-o-qr-code')
+                ->color('info')
+                ->url(fn () => route('assets.print-qr-labels', ['ids' => $this->record->id]))
+                ->openUrlInNewTab(),
+            Actions\EditAction::make()
+                ->url(fn () => static::getResource()::getUrl('edit', [
+                    'record' => 'asset_' . $this->record->id,
+                ])),
+        ];
+    }
+
     protected function resolveRecord($key): \Illuminate\Database\Eloquent\Model
     {
         if (str_starts_with($key, 'asset_')) {

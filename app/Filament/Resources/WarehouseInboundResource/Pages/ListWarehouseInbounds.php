@@ -96,16 +96,25 @@ class ListWarehouseInbounds extends ListRecords
                 ->label(__('Assign to user'))
                 ->icon('heroicon-o-user-plus')
                 ->color('success')
+                ->modalWidth('3xl')
                 ->form([
                     Forms\Components\Select::make('peripheral_type_id')
-                    ->label(__('Peripheral Type'))
+                        ->label(__('Peripheral Type'))
                         ->options(PeripheralType::pluck('peripherals_type', 'id'))
                         ->required()
                         ->searchable()
                         ->live()
-                        ->afterStateUpdated(function ($state, Forms\Set $set) {
+                        ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
                             $set('material_id', null);
                             $set('available_stock', 0);
+                            \App\Filament\Support\StockAssetFormHelper::prefillFromSelection(
+                                $state,
+                                null,
+                                $get('user_id'),
+                                $get('quantity'),
+                                $get,
+                                $set
+                            );
                         }),
 
                     Forms\Components\Select::make('material_id')
@@ -136,6 +145,15 @@ class ListWarehouseInbounds extends ListRecords
                             } else {
                                 $set('available_stock', 0);
                             }
+                            \App\Filament\Support\StockAssetFormHelper::prefillFromSelection(
+                                $peripheralTypeId,
+                                $state,
+                                $get('user_id'),
+                                $get('quantity'),
+                                $get,
+                                $set,
+                                autoToggle: false
+                            );
                         }),
 
                     Forms\Components\TextInput::make('available_stock')
@@ -148,6 +166,18 @@ class ListWarehouseInbounds extends ListRecords
                         ->label(__('Select User'))
                         ->placeholder(__('Search by ID, name, or department'))
                         ->searchable()
+                        ->live()
+                        ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                            if ($state) {
+                                $user = \App\Models\User::find($state);
+                                if ($user) {
+                                    $set('assigned_department', $user->department);
+                                    if ($user->factory_id) {
+                                        $set('asset_factory_id', $user->factory_id);
+                                    }
+                                }
+                            }
+                        })
                         ->getSearchResultsUsing(function (string $search) {
                             return \App\Models\User::searchByTerm($search)
                                 ->get()
@@ -174,7 +204,12 @@ class ListWarehouseInbounds extends ListRecords
                         ->numeric()
                         ->required()
                         ->minValue(1)
-                        ->live()
+                        ->live(debounce: 350)
+                        ->afterStateUpdated(function ($state, Forms\Get $get, Forms\Set $set) {
+                            if ($get('register_as_asset')) {
+                                \App\Filament\Support\StockAssetFormHelper::syncUnitsState(max(1, (int) $state), $get, $set);
+                            }
+                        })
                         ->maxValue(function (Forms\Get $get) {
                             $peripheralTypeId = $get('peripheral_type_id');
                             $materialId = $get('material_id');
@@ -200,34 +235,65 @@ class ListWarehouseInbounds extends ListRecords
 
                     Forms\Components\Textarea::make('notes')
                         ->label(__('Notes'))
+                        ->rows(2)
                         ->nullable(),
+
+                    ...\App\Filament\Support\StockAssetFormHelper::buildRegistrationSchema(isModalContext: false),
                 ])
                 ->action(function (array $data) {
                     $warehouseService = new WarehouseService();
                     
                     try {
-                        $outboundDate = $data['outbound_date'] ?? now()->toDateString();
-                        $outboundCode = WarehouseOutboundResource::generateOutboundCode($outboundDate);
-                        $outboundMonth = \Carbon\Carbon::parse($outboundDate)->format('m/Y');
+                        $createdAssets = \Illuminate\Support\Facades\DB::transaction(function () use ($warehouseService, $data) {
+                            $outboundDate = $data['outbound_date'] ?? now()->toDateString();
+                            $outboundCode = WarehouseOutboundResource::generateOutboundCode($outboundDate);
+                            $outboundMonth = \Carbon\Carbon::parse($outboundDate)->format('m/Y');
 
-                        $distributedRecords = $warehouseService->assignToUserWithAverage(
-                            peripheral_type_id: $data['peripheral_type_id'],
-                            material_id: $data['material_id'],
-                            warehouse_outbound: $outboundCode,
-                            quantity: $data['quantity'],
-                            user_id: $data['user_id'],
-                            outbound_month: $outboundMonth,
-                            notes: $data['notes'] ?? null,
-                            outbound_date: $outboundDate,
-                        );
+                            $distributedRecords = $warehouseService->assignToUserWithAverage(
+                                peripheral_type_id: $data['peripheral_type_id'],
+                                material_id: $data['material_id'],
+                                warehouse_outbound: $outboundCode,
+                                quantity: $data['quantity'],
+                                user_id: $data['user_id'],
+                                outbound_month: $outboundMonth,
+                                notes: $data['notes'] ?? null,
+                                outbound_date: $outboundDate,
+                            );
 
-                        Notification::make()
+                            if (!empty($data['register_as_asset']) && !empty($data['asset_units'])) {
+                                return app(\App\Services\StockAssetSyncService::class)
+                                    ->createAssetsFromOutbounds($distributedRecords, $data);
+                            }
+
+                            return collect();
+                        });
+
+                        $body = __("Successfully assigned :quantity items to the user (weighted average pricing)", ['quantity' => $data['quantity']]);
+                        if ($createdAssets->isNotEmpty()) {
+                            $body .= ' • ' . __('Also registered :count tracked asset(s).', ['count' => $createdAssets->count()]);
+                        }
+
+                        $notif = Notification::make()
                             ->success()
                             ->title(__('Assignment Successful'))
-                            ->body(__("Successfully assigned :quantity items to the user (weighted average pricing)", ['quantity' => $data['quantity']]))
-                            ->send();
+                            ->body($body);
+
+                        if ($createdAssets->isNotEmpty()) {
+                            $targetUrl = \App\Filament\Support\StockAssetFormHelper::targetResourceUrl($data['asset_category'] ?? null);
+                            if ($targetUrl) {
+                                $notif->actions([
+                                    \Filament\Notifications\Actions\Action::make('view_assets')
+                                        ->label(__('View Assets'))
+                                        ->url($targetUrl),
+                                ]);
+                            }
+                        }
+
+                        $notif->send();
 
                         $this->resetTable();
+                    } catch (\Illuminate\Validation\ValidationException $e) {
+                        throw $e;
                     } catch (\Exception $e) {
                         Notification::make()
                             ->danger()
@@ -238,7 +304,6 @@ class ListWarehouseInbounds extends ListRecords
                         throw $e;
                     }
                 })
-                ->requiresConfirmation()
                 ->modalHeading(__('Assign Equipment'))
                 ->modalDescription(__('Items are issued using the weighted average unit price (stock + receipts to date).'))
         ];

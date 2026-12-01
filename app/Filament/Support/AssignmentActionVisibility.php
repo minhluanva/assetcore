@@ -17,6 +17,13 @@ class AssignmentActionVisibility
         return filled($record->employee_id);
     }
 
+    public static function hasHolder(Assignment $record): bool
+    {
+        return filled($record->employee_id)
+            || filled($record->assigned_department)
+            || filled($record->assigned_location);
+    }
+
     public static function hasAssetCode(Assignment $record): bool
     {
         return filled($record->asset?->Asset_Code);
@@ -31,19 +38,19 @@ class AssignmentActionVisibility
     }
 
     /**
-     * Asset is held by an employee (not warehouse / unassigned).
+     * Asset is held by an employee or assigned to a department/location (not unassigned stock).
      */
     public static function isActivelyAssigned(Assignment $record): bool
     {
         return ! static::isVirtualRecord($record)
-            && static::hasEmployee($record)
+            && static::hasHolder($record)
             && ! static::isInactiveAssignment($record);
     }
 
     public static function canOutbound(Assignment $record): bool
     {
         return static::isVirtualRecord($record)
-            || ! static::hasEmployee($record)
+            || ! static::hasHolder($record)
             || static::isInactiveAssignment($record);
     }
 

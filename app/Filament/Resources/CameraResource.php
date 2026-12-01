@@ -44,7 +44,7 @@ class CameraResource extends Resource
      */
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('category', 'camera');
+        return parent::getEloquentQuery()->with('location')->where('category', 'camera');
     }
 
     public static function form(Form $form): Form
@@ -114,6 +114,7 @@ class CameraResource extends Resource
 
                 Forms\Components\Section::make(__('Location'))
                     ->schema([
+                        \App\Filament\Support\InfrastructureFactoryHelper::getLocationFormField(),
                         Forms\Components\Select::make('area')
                             ->label(__('Area'))
                             ->options(function () {
@@ -176,6 +177,7 @@ class CameraResource extends Resource
                     ->sortable()
                     ->badge()
                     ->color('primary'),
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationColumn(),
                 Tables\Columns\TextColumn::make('name')
                     ->label(__('Camera Name'))
                     ->searchable()
@@ -240,6 +242,7 @@ class CameraResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                \App\Filament\Support\InfrastructureFactoryHelper::getLocationFilter(),
                 Tables\Filters\SelectFilter::make('channel')
                     ->label(__('Channel'))
                     ->options(function () {
@@ -278,6 +281,7 @@ class CameraResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    \App\Filament\Support\InfrastructureFactoryHelper::getMoveToFactoryBulkAction(),
                     Tables\Actions\BulkAction::make('export_excel')
                         ->label(__('Export Selected Excel'))
                         ->icon('heroicon-o-arrow-down-tray')

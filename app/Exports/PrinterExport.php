@@ -23,16 +23,18 @@ class PrinterExport implements FromCollection, WithHeadings, WithMapping, Should
     public function collection()
     {
         if ($this->records && $this->records->isNotEmpty()) {
+            $this->records->loadMissing('location');
             return $this->records;
         }
 
-        return NetworkInfrastructure::printer()->orderBy('id', 'asc')->get();
+        return NetworkInfrastructure::printer()->with('location')->orderBy('id', 'asc')->get();
     }
 
     public function headings(): array
     {
         return [
             'No.1',
+            'Factory',
             'Asset code',
             'Connection',
             'Status',
@@ -55,6 +57,7 @@ class PrinterExport implements FromCollection, WithHeadings, WithMapping, Should
 
         return [
             $index,
+            $record->location?->name ?? 'Unassigned',
             $record->asset_code ?: 'N/A',
             $connection,
             ucfirst($record->status ?? 'active'),

@@ -35,12 +35,22 @@ class AssignmentsRelationManager extends RelationManager
                         $user = User::where('manv', $value)->first();
                         return $user ? User::toSelectOption($user) : null;
                     })
-                    ->required(),
+                    ->nullable(),
+                Forms\Components\TextInput::make('assigned_department')
+                    ->label(__('Assigned Department'))
+                    ->datalist(fn () => \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions()),
+                Forms\Components\TextInput::make('assigned_location')
+                    ->label(__('Area / Position / Line')),
                 Forms\Components\Select::make('assignment_status')
                     ->label(__('Assignment Status'))
                     ->options(AssignmentStatus::all()->pluck('assignment_status', 'id')->toArray())
                     ->default('1')
-                    ->required(),
+                    ->nullable(),
+                Forms\Components\TextInput::make('assigned_department')
+                    ->label(__('Assigned Department'))
+                    ->datalist(fn () => \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions()),
+                Forms\Components\TextInput::make('assigned_location')
+                    ->label(__('Area / Position / Line')),
                 Forms\Components\Group::make()
                     ->schema([
                         Forms\Components\DatePicker::make('start_date')
@@ -48,7 +58,12 @@ class AssignmentsRelationManager extends RelationManager
                             ->native(false)
                             ->displayFormat(__('date_format'))
                             ->closeOnDateSelection()
-                            ->required(),
+                            ->nullable(),
+                Forms\Components\TextInput::make('assigned_department')
+                    ->label(__('Assigned Department'))
+                    ->datalist(fn () => \App\Filament\Resources\AssetResource\Forms\CommonFormComponents::getDepartmentDatalistOptions()),
+                Forms\Components\TextInput::make('assigned_location')
+                    ->label(__('Area / Position / Line')),
                         Forms\Components\DatePicker::make('end_date')
                             ->label(__('End Date'))
                             ->native(false)
@@ -88,14 +103,17 @@ class AssignmentsRelationManager extends RelationManager
                     ->label(__('Employee ID'))
                     ->sortable()
                     ->searchable(),
-                Tables\Columns\TextColumn::make('user.name')
-                    ->label(__('Name'))
-                    ->sortable()
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('user.department')
+                Tables\Columns\TextColumn::make('display_holder')
+                    ->label(__('Name / Area'))
+                    ->getStateUsing(fn (Assignment $record) => $record->display_holder ?? __('N/A'))
+                    ->searchable(query: function ($query, string $search) {
+                        return $query->whereHas('user', fn ($q) => $q->searchByTerm($search))
+                            ->orWhere('assigned_department', 'like', "%{$search}%")
+                            ->orWhere('assigned_location', 'like', "%{$search}%");
+                    }),
+                Tables\Columns\TextColumn::make('display_department')
                     ->label(__('Department'))
-                    ->sortable()
-                    ->searchable(),
+                    ->getStateUsing(fn (Assignment $record) => $record->display_department ?? __('N/A')),
                 Tables\Columns\TextColumn::make('user.email')
                     ->label(__('Email'))
                     ->sortable()

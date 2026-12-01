@@ -23,16 +23,18 @@ class WifiAccessPointExport implements FromCollection, WithHeadings, WithMapping
     public function collection()
     {
         if ($this->records && $this->records->isNotEmpty()) {
+            $this->records->loadMissing('location');
             return $this->records;
         }
 
-        return NetworkInfrastructure::wifi()->orderBy('name')->get();
+        return NetworkInfrastructure::wifi()->with('location')->orderBy('name')->get();
     }
 
     public function headings(): array
     {
         return [
             'No.',
+            'Factory',
             'Name',
             'IP',
             'VLAN_ID',
@@ -51,6 +53,7 @@ class WifiAccessPointExport implements FromCollection, WithHeadings, WithMapping
 
         return [
             $index,
+            $record->location?->name ?? 'Unassigned',
             $record->name ?? 'N/A',
             $record->ip_address ?? 'N/A',
             $record->vlan_id ?? 'N/A',

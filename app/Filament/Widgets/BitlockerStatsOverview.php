@@ -41,11 +41,14 @@ class BitlockerStatsOverview extends BaseWidget
         return [
             Stat::make(
                 __('BitLocker Enabled'),
-                "{$stats['enabled_total']} / {$stats['total_computers']}"
+                "{$stats['enabled_total']} / {$stats['grand_total']}"
             )
-                ->description(__(':pct% of required computers • :pending not enabled', [
+                ->description(__('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total (:pct%)', [
+                    'pending' => $stats['pending_total'],
+                    'enabled' => $stats['enabled_total'],
+                    'cannot' => $stats['cannot_install_total'],
+                    'total' => $stats['grand_total'],
                     'pct' => $stats['coverage_pct'],
-                    'pending' => $stats['not_enabled_total'],
                 ]))
                 ->descriptionIcon('heroicon-m-shield-check')
                 ->color($stats['enabled_total'] > 0 ? 'success' : 'gray')
@@ -57,12 +60,15 @@ class BitlockerStatsOverview extends BaseWidget
 
             Stat::make(
                 __('Laptop BitLocker'),
-                "{$laptop['enabled']} / {$laptop['total']}"
+                "{$laptop['enabled']} / {$laptop['grand_total']}"
             )
-                ->description(__(':pct% enabled • :pending not enabled', [
+                ->description(__('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total (:pct%)', [
+                    'pending' => $laptop['pending'],
+                    'enabled' => $laptop['enabled'],
+                    'cannot' => $laptop['cannot_install'],
+                    'total' => $laptop['grand_total'],
                     'pct' => $laptop['pct'],
-                    'pending' => $laptop['not_enabled'],
-                ]) . ($stats['exempt_by_status_laptop'] > 0 ? ' (+' . $stats['exempt_by_status_laptop'] . ' ' . __('exempt') . ')' : ''))
+                ]))
                 ->descriptionIcon('heroicon-m-computer-desktop')
                 ->color($laptop['enabled'] > 0 ? 'info' : 'gray')
                 ->url(AssignmentResource::getUrl('index', [
@@ -74,12 +80,15 @@ class BitlockerStatsOverview extends BaseWidget
 
             Stat::make(
                 __('Desktop BitLocker'),
-                "{$desktop['enabled']} / {$desktop['total']}"
+                "{$desktop['enabled']} / {$desktop['grand_total']}"
             )
-                ->description(__(':pct% enabled • :pending not enabled', [
+                ->description(__('Not installed: :pending • Installed: :enabled • Cannot install: :cannot • Total: :total (:pct%)', [
+                    'pending' => $desktop['pending'],
+                    'enabled' => $desktop['enabled'],
+                    'cannot' => $desktop['cannot_install'],
+                    'total' => $desktop['grand_total'],
                     'pct' => $desktop['pct'],
-                    'pending' => $desktop['not_enabled'],
-                ]) . ($stats['exempt_by_status_desktop'] > 0 ? ' (+' . $stats['exempt_by_status_desktop'] . ' ' . __('exempt') . ')' : ''))
+                ]))
                 ->descriptionIcon('heroicon-m-tv')
                 ->color($desktop['enabled'] > 0 ? 'primary' : 'gray')
                 ->url(AssignmentResource::getUrl('index', [

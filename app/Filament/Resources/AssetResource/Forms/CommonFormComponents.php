@@ -21,7 +21,7 @@ use Filament\Notifications\Notification;
 
 class CommonFormComponents
 {
-    public static function getBasicDetailsSection($assetType, $brandPlaceholder, $modelPlaceholder): Section
+    public static function getBasicDetailsSection($assetType, $brandPlaceholder, $modelPlaceholder, bool $showAssetType = true): Section
     {
         // For software, use a simpler brand-only workflow
         if ($assetType === 'software') {
@@ -32,21 +32,17 @@ class CommonFormComponents
         return Section::make(__('Asset Details'))
             ->icon('heroicon-o-clipboard-document-list')
             ->schema([
-                Grid::make(3)
-                    ->schema([
-                        TextInput::make('asset_type')
+                ...($showAssetType ? [] : [
+                    Hidden::make('asset_type')->default($assetType),
+                ]),
+                Grid::make(2)
+                    ->schema(array_values(array_filter([
+                        $showAssetType ? TextInput::make('asset_type')
                             ->label(__('Loại Tài sản'))
                             ->required()
                             ->default($assetType)
                             ->disabled()
-                            ->inlineLabel(),
-                        Select::make('asset_status')
-                            ->label(__('Asset Status'))
-                            ->options(fn() => AssetStatus::pluck('asset_status', 'id'))
-                            ->default(fn () => AssetStatus::findByEnglishName('Pending')?->id ?? 2)
-                            ->helperText(__('Active / Pending / Inactive are calculated automatically from Asset Code and assignment.'))
-                            ->required()
-                            ->inlineLabel(),
+                            ->inlineLabel() : null,
                         TextInput::make('Asset_Code')
                             ->label(__('Asset Code'))
                             ->nullable()
@@ -56,7 +52,23 @@ class CommonFormComponents
                                 'unique' => __('This Asset Code already exists. Please choose another.'),
                             ])
                             ->inlineLabel(),
-                    ]),
+                        Select::make('factory_id')
+                            ->label(__('Factory / Location'))
+                            ->options(fn () => \App\Models\DeviceLocation::getSelectOptions())
+                            ->searchable()
+                            ->preload()
+                            ->nullable()
+                            ->placeholder(__('Select Factory / Location'))
+                            ->inlineLabel(),
+                        Select::make('asset_status')
+                            ->label(__('Asset Status'))
+                            ->options(fn() => AssetStatus::pluck('asset_status', 'id'))
+                            ->default(fn () => AssetStatus::findByEnglishName('Pending')?->id ?? 2)
+                            ->helperText(__('Active / Pending / Inactive are calculated automatically from Asset Code and assignment.'))
+                            ->required()
+                            ->columnSpan($showAssetType ? 1 : 2)
+                            ->inlineLabel(),
+                    ]))),
             ]);
     }
 
@@ -133,15 +145,18 @@ class CommonFormComponents
             ]);
     }
 
-    public static function getVendorSection(): Section
+    public static function getVendorSection(bool $required = true, bool $collapsible = false): Section
     {
         return Section::make(__('Vendor Information'))
             ->icon('heroicon-o-building-office')
+            ->collapsible($collapsible)
+            ->collapsed(fn ($record = null) => $collapsible && empty($record?->purchases?->first()?->vendor_id))
             ->schema([
                 Select::make('vendor_id')
                     ->label(__('Vendor'))
                     ->options(fn() => \App\Models\Vendor::pluck('name', 'id'))
-                    ->required()
+                    ->required($required)
+                    ->nullable(!$required)
                     ->createOptionForm([
                         Section::make(__('Basic Information'))
                             ->schema([
@@ -244,26 +259,65 @@ class CommonFormComponents
             ]);
     }
 
-    public static function getHardwareTypeSelect(): Select
+    public static function shouldHideSingleCategoryType(?string $category): bool
+    {
+        if ($category !== HardwareType::CATEGORY_MONITOR) {
+            return false;
+        }
+
+        return count(HardwareType::getTypeIdsByCategory(HardwareType::CATEGORY_MONITOR)) === 1;
+    }
+
+    public static function getHardwareTypeField(?string $category = null): \Filament\Forms\Components\Component
+    {
+        if (static::shouldHideSingleCategoryType($category)) {
+            $ids = HardwareType::getTypeIdsByCategory(HardwareType::CATEGORY_MONITOR);
+            return Hidden::make('hardware_type')
+                ->default($ids[0] ?? null)
+                ->required();
+        }
+
+        return static::getHardwareTypeSelect($category);
+    }
+
+    public static function getHardwareTypeSelect(?string $category = null): Select
     {
         return Select::make('hardware_type')
-            ->label(__('Hardware Type'))
-            ->options(fn() => HardwareType::pluck('hardware_type', 'id'))
+            ->label($category === HardwareType::CATEGORY_TOOL ? __('Tool Type (CCDC)') : __('Hardware Type'))
+            ->options(fn () => $category
+                ? HardwareType::getOptionsByCategory($category)
+                : HardwareType::orderBy('hardware_type')->pluck('hardware_type', 'id'))
+            ->default(function () use ($category) {
+                if ($category === HardwareType::CATEGORY_MONITOR) {
+                    $ids = HardwareType::getTypeIdsByCategory(HardwareType::CATEGORY_MONITOR);
+                    return $ids[0] ?? null;
+                }
+                return null;
+            })
             ->required()
             ->createOptionForm([
                 TextInput::make('hardware_type')
-                    ->label(__('Hardware Type'))
+                    ->label($category === HardwareType::CATEGORY_TOOL ? __('Tool Type Name') : __('Hardware Type'))
                     ->required()
-                    ->placeholder(__('Desktop, Laptop, Server')),
+                    ->placeholder($category === HardwareType::CATEGORY_TOOL ? __('Barcode Scanner, UPS, Label Printer...') : __('Desktop, Laptop, Server')),
+                Select::make('category')
+                    ->label(__('Category'))
+                    ->options(HardwareType::categoryOptions())
+                    ->default($category ?? HardwareType::CATEGORY_COMPUTER)
+                    ->disabled(fn () => $category !== null)
+                    ->dehydrated()
+                    ->required(),
                 TextInput::make('default_lifecycle')
                     ->label(__('Default Lifecycle (Years)'))
                     ->numeric()
-                    ->default(8),
+                    ->default($category === HardwareType::CATEGORY_COMPUTER ? 6 : 3),
             ])
-            ->createOptionUsing(function ($data) {
+            ->createOptionUsing(function ($data) use ($category) {
+                $resolvedCategory = $category ?? ($data['category'] ?? HardwareType::CATEGORY_COMPUTER);
                 $hardwareType = HardwareType::create([
                     'hardware_type' => $data['hardware_type'],
-                    'default_lifecycle' => $data['default_lifecycle'] ?? 8,
+                    'category' => $resolvedCategory,
+                    'default_lifecycle' => $data['default_lifecycle'] ?? 5,
                 ]);
 
                 Notification::make()
@@ -286,11 +340,13 @@ class CommonFormComponents
             ->inlineLabel();
     }
 
-    public static function getEmployeeAssignmentSection(): Section
+    public static function getEmployeeAssignmentSection(bool $allowDepartmentOrLocation = false, bool $alwaysExpanded = false): Section
     {
-        return Section::make(__('Employee Assignment'))
+        return Section::make($allowDepartmentOrLocation ? __('Employee / Department Assignment') : __('Employee Assignment'))
             ->icon('heroicon-o-user')
-            ->description(__('Optionally assign this asset to an employee immediately'))
+            ->description($allowDepartmentOrLocation
+                ? __('Assign to an employee, or directly to a department / area for shared equipment.')
+                : __('Optionally assign this asset to an employee immediately'))
             ->schema([
                 Grid::make(2)
                     ->schema([
@@ -312,15 +368,57 @@ class CommonFormComponents
                             })
                             ->nullable()
                             ->reactive()
-                            ->afterStateUpdated(function ($state, callable $set) {
-                                // Đã gỡ bỏ logic ép buộc trạng thái theo User để người dùng tự chọn Maintenance/Disposing
-                    
+                            ->inlineLabel(),
+                        TextInput::make('assigned_department')
+                            ->label(__('Assigned Department'))
+                            ->placeholder(__('e.g., Carseat, Airbag, Office, MIC...'))
+                            ->datalist(fn () => static::getDepartmentDatalistOptions())
+                            ->visible(function ($get, $record = null) use ($allowDepartmentOrLocation) {
+                                if ($allowDepartmentOrLocation) {
+                                    return true;
+                                }
+                                $typeId = $get('hardware_type') ?? $record?->hardware?->hardware_type;
+                                return $typeId ? !in_array((int) $typeId, \App\Models\Hardware::getComputerHardwareTypeGroups()['computers'], true) : false;
+                            })
+                            ->inlineLabel(),
+                        TextInput::make('assigned_location')
+                            ->label(__('Area / Position / Line'))
+                            ->placeholder(__('e.g., Line 1, QC Desk, Meeting Room...'))
+                            ->visible(function ($get, $record = null) use ($allowDepartmentOrLocation) {
+                                if ($allowDepartmentOrLocation) {
+                                    return true;
+                                }
+                                $typeId = $get('hardware_type') ?? $record?->hardware?->hardware_type;
+                                return $typeId ? !in_array((int) $typeId, \App\Models\Hardware::getComputerHardwareTypeGroups()['computers'], true) : false;
                             })
                             ->inlineLabel(),
                     ]),
             ])
             ->collapsible()
-            ->collapsed();
+            ->collapsed(fn ($record = null) => !$alwaysExpanded && empty($record?->currentAssignment?->employee_id) && empty($record?->currentAssignment?->assigned_department) && empty($record?->currentAssignment?->assigned_location));
+    }
+
+    public static function getDepartmentDatalistOptions(): array
+    {
+        return \Illuminate\Support\Facades\Cache::remember('department_datalist_options', 300, function (): array {
+            $userDepts = \App\Models\User::query()
+                ->whereNotNull('department')
+                ->where('department', '!=', '')
+                ->distinct()
+                ->pluck('department')
+                ->all();
+
+            $assignDepts = \App\Models\Assignment::query()
+                ->whereNotNull('assigned_department')
+                ->where('assigned_department', '!=', '')
+                ->distinct()
+                ->pluck('assigned_department')
+                ->all();
+
+            $merged = array_values(array_unique(array_filter(array_merge($userDepts, $assignDepts))));
+            sort($merged);
+            return $merged;
+        });
     }
 
     public static function getSoftwareBrandSection($brandPlaceholder): Section
@@ -379,23 +477,31 @@ class CommonFormComponents
                     return true;
                 }
 
-                $typeName = \Illuminate\Support\Facades\Cache::remember(
-                    "hw_type_name_{$hardwareTypeId}",
+                $typeModel = \Illuminate\Support\Facades\Cache::remember(
+                    "hw_type_model_{$hardwareTypeId}",
                     300,
-                    fn () => \App\Models\HardwareType::find($hardwareTypeId)?->hardware_type
+                    fn () => \App\Models\HardwareType::find($hardwareTypeId)
                 );
 
-                if (!$typeName) return true;
+                if ($typeModel && !empty($typeModel->category)) {
+                    return $typeModel->category === \App\Models\HardwareType::CATEGORY_COMPUTER;
+                }
+
+                $typeName = $typeModel?->hardware_type;
+                if (!$typeName) {
+                    return true;
+                }
 
                 $lower = strtolower($typeName);
 
-                // Hide for non-computer devices like Monitor, Mouse, Keyboard, Printer, etc.
+                // Hide for non-computer devices like Monitor, Mouse, Keyboard, Printer, Tools, etc.
                 if (str_contains($lower, 'monitor') || str_contains($lower, 'màn hình') || str_contains($lower, 'screen')
                     || str_contains($lower, 'mouse') || str_contains($lower, 'chuột')
                     || str_contains($lower, 'keyboard') || str_contains($lower, 'bàn phím')
                     || str_contains($lower, 'printer') || str_contains($lower, 'máy in')
                     || str_contains($lower, 'headset') || str_contains($lower, 'tai nghe')
-                    || str_contains($lower, 'speaker') || str_contains($lower, 'loa')) {
+                    || str_contains($lower, 'speaker') || str_contains($lower, 'loa')
+                    || str_contains($lower, 'scanner') || str_contains($lower, 'ups')) {
                     return false;
                 }
 

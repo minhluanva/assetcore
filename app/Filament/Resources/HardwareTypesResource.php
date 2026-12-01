@@ -6,8 +6,10 @@ use App\Filament\Resources\HardwareTypesResource\Pages;
 use App\Models\HardwareType;
 use Illuminate\Database\Eloquent\Builder;
 use Filament\Forms\Components\Grid;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
@@ -50,6 +52,11 @@ class HardwareTypesResource extends Resource
                         TextInput::make('hardware_type')
                             ->required()
                             ->label(__("Hardware Type")),
+                        Select::make('category')
+                            ->label(__('Category'))
+                            ->options(HardwareType::categoryOptions())
+                            ->default(HardwareType::CATEGORY_COMPUTER)
+                            ->required(),
                         TextInput::make('default_lifecycle')
                             ->label(__('Default Lifecycle (Years)'))
                             ->numeric()
@@ -68,6 +75,17 @@ class HardwareTypesResource extends Resource
                     ->label(__('Hardware Type'))
                     ->sortable()
                     ->searchable(),
+                TextColumn::make('category')
+                    ->label(__('Category'))
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => HardwareType::categoryOptions()[$state] ?? (string) $state)
+                    ->color(fn (?string $state): string => match ($state) {
+                        HardwareType::CATEGORY_COMPUTER => 'primary',
+                        HardwareType::CATEGORY_MONITOR => 'info',
+                        HardwareType::CATEGORY_TOOL => 'warning',
+                        default => 'gray',
+                    })
+                    ->sortable(),
                 TextColumn::make('default_lifecycle')
                     ->label(__('Default Lifecycle'))
                     ->suffix(' ' . __('Years'))
@@ -76,7 +94,9 @@ class HardwareTypesResource extends Resource
                 TextColumn::make('updated_at')->label(__('Updated At'))->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true)->searchable(),
             ])
             ->filters([
-                //
+                SelectFilter::make('category')
+                    ->label(__('Category'))
+                    ->options(HardwareType::categoryOptions()),
             ])
             ->actions([
                 Tables\Actions\EditAction::make(),
